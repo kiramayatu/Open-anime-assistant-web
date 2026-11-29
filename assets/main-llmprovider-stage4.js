@@ -4035,6 +4035,15 @@ function LLMProviders() {
   });
   const [providers, setProviders] = reactExports.useState([]);
   const [activeProviderId, setActiveProviderId] = reactExports.useState(null);
+  const [roleAssignments, setRoleAssignments] = reactExports.useState({ main: null, vision: null, coding: null, automation: null });
+  const [roleConfigs, setRoleConfigs] = reactExports.useState({
+    main: { provider_id: null, model: null },
+    vision: { provider_id: null, model: null },
+    coding: { provider_id: null, model: null },
+    automation: { provider_id: null, model: null },
+  });
+  const [roleModelsCache, setRoleModelsCache] = reactExports.useState({});
+  const [visionTestStatus, setVisionTestStatus] = reactExports.useState(null);
   const [form, setForm] = reactExports.useState(emptyForm);
   const [apiKeyDraft, setApiKeyDraft] = reactExports.useState("");
   const [apiKeyConfigured, setApiKeyConfigured] = reactExports.useState(false);
@@ -4123,6 +4132,14 @@ function LLMProviders() {
       const nextProviders = Array.isArray(data.providers) ? data.providers : [];
       setProviders(nextProviders);
       setActiveProviderId(data.active_provider_id || null);
+      const nextRoles = data.role_assignments || { main: data.active_provider_id || null, vision: null, coding: null, automation: null };
+      setRoleAssignments(nextRoles);
+      setRoleConfigs(data.role_configs || {
+        main: { provider_id: nextRoles.main || null, model: null },
+        vision: { provider_id: nextRoles.vision || null, model: null },
+        coding: { provider_id: nextRoles.coding || null, model: null },
+        automation: { provider_id: nextRoles.automation || null, model: null },
+      });
       if (selectActive && nextProviders.length > 0) {
         const active = nextProviders.find((item) => item.provider_id === data.active_provider_id) || nextProviders[0];
         if (active) applyProviderToForm(active);
@@ -4506,6 +4523,219 @@ function LLMProviders() {
       },
     }, label);
 
+  const assignRoleProvider = async (roleKey, nextProviderId, nextModel = null) => {
+    setBusy(`role-${roleKey}`);
+    setNotice(null);
+    if (roleKey === "vision") setVisionTestStatus(null);
+    try {
+      const data = await request(`/llm/providers/roles/${encodeURIComponent(roleKey)}`, {
+        method: "PUT",
+        body: JSON.stringify({ provider_id: nextProviderId || null, model: nextModel || null }),
+      });
+      setActiveProviderId(data.active_provider_id || null);
+      if (data.role_assignments) setRoleAssignments(data.role_assignments);
+      if (data.role_configs) setRoleConfigs(data.role_configs);
+      window.dispatchEvent(new Event("olv-provider-updated"));
+      const label = data.provider ? `${data.provider.name}${data.provider.model ? ` (${data.provider.model})` : ""}` : "Default / None";
+      showNotice("success", `Updated ${roleKey.toUpperCase()} role → ${label} (Saved provider unchanged)`);
+    } catch (err) {
+      showNotice("error", err && err.message ? err.message : `Failed to assign ${roleKey} role`);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const fetchModelsForRole = async (roleKey, providerId) => {
+    if (!providerId) return;
+    setBusy(`role-models-${roleKey}`);
+    try {
+      const data = await request(`/llm/providers/models/${encodeURIComponent(providerId)}`);
+      const list = Array.isArray(data.models) ? data.models : [];
+      setRoleModelsCache((prev) => ({ ...prev, [providerId]: list }));
+      if (list.length === 0) showNotice("error", "No models returned by this provider.");
+    } catch (err) {
+      showNotice("error", err && err.message ? err.message : "Could not fetch models for this provider.");
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const testVisionRole = async () => {
+    const vCfg = roleConfigs.vision || {};
+    const vPid = vCfg.provider_id || roleAssignments.vision;
+    if (!vPid) {
+      setVisionTestStatus({ ok: false, text: "Assign a Vision provider first." });
+      return;
+    }
+    setBusy("test-vision");
+    setVisionTestStatus(null);
+    try {
+      const credential = apiKey();
+      const response = await fetch(`${apiBaseUrl()}/llm/providers/roles/vision/test`, {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          Accept: "application/json",
+          Authorization: `Bearer ${credential}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ provider_id: vPid, model: vCfg.model || null }),
+      });
+      const data = await response.json().catch(() => ({}));
+      setVisionTestStatus({
+        ok: Boolean(response.ok && data.vision_supported),
+        text: data.message || (response.ok ? "Vision supported." : "Model rejected image input."),
+      });
+    } catch (err) {
+      setVisionTestStatus({ ok: false, text: err && err.message ? err.message : "Vision test failed." });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const enabledProviders = providers.filter((p) => p.enabled !== false);
+  const roleSelectStyle = {
+    width: "100%",
+    minWidth: 0,
+    boxSizing: "border-box",
+    height: 34,
+    borderRadius: 7,
+    border: "1px solid rgba(255,255,255,.14)",
+    background: "#131726",
+    color: "white",
+    padding: "0 9px",
+    fontSize: 12,
+  };
+  const roleDefs = [
+    { key: "main", label: "Main Brain (Chat & Voice)", emptyLabel: "Use YAML Default", accent: "#86efac" },
+    { key: "vision", label: "Vision (Screen & Camera)", emptyLabel: "None (Use Main Brain)", accent: "#67e8f9" },
+    { key: "coding", label: "Coding Specialist", emptyLabel: "None (Use Main Brain)", accent: "#d8b4fe" },
+    { key: "automation", label: "Automation / Agent", emptyLabel: "None (Disabled)", accent: "#fcd34d" },
+  ];
+  const roleMatrixPanel = e("div", {
+    "data-llm-roles": "matrix",
+    style: {
+      borderRadius: 11,
+      border: "1px solid rgba(96,165,250,.28)",
+      background: "rgba(15,23,42,.55)",
+      padding: 12,
+      marginBottom: 12,
+    },
+  },
+    e("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 10 } },
+      e("div", null,
+        e("div", { style: { fontSize: 12, fontWeight: 750, color: "#bfdbfe", textTransform: "uppercase", letterSpacing: ".04em" } }, "Active Model Roles (Local & Cloud)"),
+        e("div", { style: { fontSize: 11, color: "rgba(255,255,255,.54)", marginTop: 2 } }, "Assign a saved provider + optional model override per role. Changing a role never modifies your Saved Providers."),
+      ),
+      actionButton(busy === "test-vision" ? "Testing Vision…" : "Test Vision", testVisionRole, Boolean(busy) || !(roleConfigs.vision && roleConfigs.vision.provider_id)),
+    ),
+    e("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: 10 } },
+      roleDefs.map((rd) => {
+        const cfg = roleConfigs[rd.key] || { provider_id: roleAssignments[rd.key] || null, model: null };
+        const selectedPid = cfg.provider_id || "";
+        const selectedProv = providers.find((p) => p.provider_id === selectedPid);
+        const cachedModels = selectedPid ? (roleModelsCache[selectedPid] || []) : [];
+        return e("div", {
+          key: rd.key,
+          style: { background: "rgba(0,0,0,.24)", border: "1px solid rgba(255,255,255,.08)", borderRadius: 9, padding: "10px 11px", display: "grid", gap: 7 },
+        },
+          e("div", { style: { fontSize: 11.5, fontWeight: 700, color: rd.accent } }, rd.label),
+          e("select", {
+            "aria-label": `${rd.label} provider`,
+            value: selectedPid,
+            disabled: Boolean(busy),
+            onChange: (ev) => assignRoleProvider(rd.key, ev.target.value || null, null),
+            style: roleSelectStyle,
+          },
+            e("option", { value: "" }, rd.emptyLabel),
+            enabledProviders.map((p) => e("option", { key: p.provider_id, value: p.provider_id }, `${p.name} (${p.provider_type})`)),
+          ),
+          selectedPid
+            ? e("div", { style: { display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: 6 } },
+                cachedModels.length > 0
+                  ? e("select", {
+                      "aria-label": `${rd.label} model`,
+                      value: cfg.model || (selectedProv && selectedProv.model) || "",
+                      disabled: Boolean(busy),
+                      onChange: (ev) => assignRoleProvider(rd.key, selectedPid, ev.target.value || null),
+                      style: roleSelectStyle,
+                    },
+                      e("option", { value: "" }, `Provider default (${(selectedProv && selectedProv.model) || "none"})`),
+                      cachedModels.map((m) => e("option", { key: m.model_id, value: m.model_id }, m.model_id)),
+                    )
+                  : e("input", {
+                      type: "text",
+                      "aria-label": `${rd.label} model override`,
+                      defaultValue: cfg.model || "",
+                      key: `${rd.key}-${selectedPid}-${cfg.model || ""}`,
+                      placeholder: `Model override (default: ${(selectedProv && selectedProv.model) || "none"})`,
+                      disabled: Boolean(busy),
+                      onBlur: (ev) => {
+                        const val = ev.target.value.trim();
+                        if (val !== (cfg.model || "")) assignRoleProvider(rd.key, selectedPid, val || null);
+                      },
+                      onKeyDown: (ev) => {
+                        if (ev.key === "Enter") {
+                          ev.preventDefault();
+                          ev.currentTarget.blur();
+                        }
+                      },
+                      style: roleSelectStyle,
+                    }),
+                e("button", {
+                  type: "button",
+                  title: "Fetch available models from this provider",
+                  disabled: Boolean(busy),
+                  onClick: () => fetchModelsForRole(rd.key, selectedPid),
+                  style: {
+                    height: 34,
+                    padding: "0 10px",
+                    borderRadius: 7,
+                    border: "1px solid rgba(255,255,255,.14)",
+                    background: "rgba(255,255,255,.06)",
+                    color: "#e2e8f0",
+                    fontSize: 11.5,
+                    fontWeight: 600,
+                    cursor: busy ? "not-allowed" : "pointer",
+                    whiteSpace: "nowrap",
+                  },
+                }, busy === `role-models-${rd.key}` ? "…" : "Models"),
+              )
+            : null,
+        );
+      }),
+    ),
+    visionTestStatus
+      ? e("div", {
+          role: "status",
+          style: {
+            marginTop: 9,
+            padding: "7px 10px",
+            borderRadius: 7,
+            fontSize: 11.5,
+            background: visionTestStatus.ok ? "rgba(20,83,45,.24)" : "rgba(127,29,29,.25)",
+            border: visionTestStatus.ok ? "1px solid rgba(74,222,128,.35)" : "1px solid rgba(248,113,113,.35)",
+            color: visionTestStatus.ok ? "#bbf7d0" : "#fecaca",
+          },
+        }, visionTestStatus.text)
+      : null,
+  );
+
+  const renderRoleBadges = (pid) => {
+    const badges = [];
+    if (pid === (roleAssignments.main || activeProviderId)) badges.push(["MAIN", "rgba(34,197,94,.18)", "#86efac"]);
+    if (pid === roleAssignments.vision) badges.push(["VISION", "rgba(6,182,212,.2)", "#67e8f9"]);
+    if (pid === roleAssignments.coding) badges.push(["CODING", "rgba(168,85,247,.2)", "#d8b4fe"]);
+    if (pid === roleAssignments.automation) badges.push(["AUTO", "rgba(245,158,11,.2)", "#fcd34d"]);
+    if (!badges.length) return null;
+    return e("div", { style: { display: "flex", gap: 4, flexWrap: "wrap", justifyContent: "flex-end", flexShrink: 0 } },
+      badges.map(([label, bg, color]) => e("span", {
+        key: label,
+        style: { fontSize: 9, fontWeight: 700, padding: "2px 6px", borderRadius: 999, background: bg, color },
+      }, label)),
+    );
+  };
+
   const providerList = providers.length === 0
     ? e("div", { style: { padding: 14, color: "rgba(255,255,255,.55)", fontSize: 12, lineHeight: 1.55 } },
         e("div", { style: { fontWeight: 700, color: "rgba(255,255,255,.82)", marginBottom: 4 } }, "No saved providers"),
@@ -4533,9 +4763,7 @@ function LLMProviders() {
               e("div", { style: { fontSize: 13, fontWeight: 750, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, provider.name || "Unnamed provider"),
               e("div", { style: { fontSize: 10, color: "rgba(255,255,255,.46)", marginTop: 3 } }, `${provider.provider_type || "custom"}${provider.model ? ` • ${provider.model}` : " • model not selected"}`),
             ),
-            provider.provider_id === activeProviderId
-              ? e("span", { style: { flexShrink: 0, fontSize: 9, padding: "3px 6px", borderRadius: 999, background: "rgba(34,197,94,.18)", color: "#86efac" } }, "ACTIVE")
-              : null,
+            renderRoleBadges(provider.provider_id),
           ),
         )),
       );
@@ -4573,8 +4801,9 @@ function LLMProviders() {
         }, "import the current running YAML"),
       ),
     ),
+    roleMatrixPanel,
     e("div", { style: { borderRadius: 11, border: "1px solid rgba(255,255,255,.1)", background: "rgba(0,0,0,.13)", overflow: "hidden", marginBottom: 10 } },
-      e("div", { style: { padding: "9px 11px 4px", fontSize: 11, fontWeight: 750, color: "rgba(255,255,255,.55)", textTransform: "uppercase", letterSpacing: ".04em" } }, "Saved providers"),
+      e("div", { style: { padding: "9px 11px 4px", fontSize: 11, fontWeight: 750, color: "rgba(255,255,255,.55)", textTransform: "uppercase", letterSpacing: ".04em" } }, "Saved Provider Connections (click to edit connection & default model)"),
       providerList,
     ),
     e("div", { style: { borderRadius: 11, border: "1px solid rgba(255,255,255,.1)", background: "rgba(0,0,0,.13)", padding: 12, minWidth: 0 } },
@@ -5572,6 +5801,8 @@ function ChatHistoryPanel(){const{t:i}=useTranslation(),{messages:o}=useChatHist
   const{modelInfo:mInfo}=useLive2DConfig();
   const[activeLlm,setActiveLlm]=reactExports.useState("Default YAML");
   const[activeTts,setActiveTts]=reactExports.useState("Default YAML");
+  const[hudMinimized,setHudMinimized]=reactExports.useState(()=>{try{return localStorage.getItem("olvHudMinimized")==="1"}catch(_){return false}});
+  const toggleHudMinimized=reactExports.useCallback(()=>{setHudMinimized(prev=>{const next=!prev;try{localStorage.setItem("olvHudMinimized",next?"1":"0")}catch(_){}return next})},[]);
   const fetchHudBadges=reactExports.useCallback(async()=>{
     try{
       const base=((localStorage.getItem("baseUrl")||"").trim().replace(/^['"]+|['"]+$/g,"").trim()|| DEFAULT_BASE_URL).replace(/\/+$/,"");
@@ -5584,8 +5815,15 @@ function ChatHistoryPanel(){const{t:i}=useTranslation(),{messages:o}=useChatHist
       ]);
       if(rLlm&&rLlm.ok){
         const d=await rLlm.json();
-        const act=(d.providers||[]).find(p=>p.provider_id===d.active_provider_id);
-        setActiveLlm(act?`${act.name}${act.model?` (${act.model})`:""}`:"YAML Config");
+        const plist=d.providers||[];
+        const roles=d.role_assignments||{};
+        const cfgs=d.role_configs||{};
+        const act=plist.find(p=>p.provider_id===(roles.main||d.active_provider_id));
+        const vis=roles.vision?plist.find(p=>p.provider_id===roles.vision):null;
+        const mainModel=(cfgs.main&&cfgs.main.model)||(act&&act.model)||"";
+        const visModel=(cfgs.vision&&cfgs.vision.model)||(vis&&vis.model)||(vis&&vis.name)||"";
+        const mainText=act?`${act.name}${mainModel?` (${mainModel})`:""}`:"YAML Config";
+        setActiveLlm(vis?`${mainText} • 👁 ${visModel}`:mainText);
       }
       if(rTts&&rTts.ok){
         const d=await rTts.json();
@@ -5605,7 +5843,57 @@ function ChatHistoryPanel(){const{t:i}=useTranslation(),{messages:o}=useChatHist
     window.dispatchEvent(new CustomEvent("olv-open-settings-tab",{detail:{tab,openSettings:true}}));
   };
   const avatarLabel=cName||(mInfo&&mInfo.name)||"Default";
+  const dotColor=i==="green.500"?"#22c55e":i==="yellow.500"?"#eab308":"#ef4444";
   const e=React.createElement;
+  if(hudMinimized){
+    return e("div",{
+      "data-hud-bar":"top-status",
+      "data-hud-minimized":"true",
+      style:{
+        display:"inline-flex",
+        alignItems:"center",
+        gap:7,
+        padding:"5px 9px",
+        borderRadius:999,
+        background:"rgba(13, 17, 27, 0.68)",
+        backdropFilter:"blur(8px)",
+        border:"1px solid rgba(255, 255, 255, 0.14)",
+        boxShadow:"0 6px 20px rgba(0, 0, 0, 0.35)",
+        zIndex:15,
+      }
+    },
+      e("span",{
+        onClick:a?s:toggleHudMinimized,
+        title:a?"Disconnected — click to reconnect":"Connected — click to expand status bar",
+        style:{
+          width:9,
+          height:9,
+          borderRadius:999,
+          background:dotColor,
+          boxShadow:`0 0 8px ${dotColor}`,
+          cursor:"pointer",
+          display:"inline-block",
+          flexShrink:0,
+        }
+      }),
+      e("button",{
+        type:"button",
+        onClick:toggleHudMinimized,
+        "aria-label":"Expand status bar",
+        title:"Expand status bar",
+        style:{
+          border:"none",
+          background:"transparent",
+          color:"rgba(226,232,240,0.85)",
+          fontSize:11,
+          fontWeight:700,
+          lineHeight:1,
+          padding:"2px 3px",
+          cursor:"pointer",
+        }
+      },"▸")
+    );
+  }
   return e("div",{
     "data-hud-bar":"top-status",
     style:{
@@ -5683,7 +5971,29 @@ function ChatHistoryPanel(){const{t:i}=useTranslation(),{messages:o}=useChatHist
         textOverflow:"ellipsis",
         whiteSpace:"nowrap",
       }
-    },`TTS: ${activeTts}`)
+    },`TTS: ${activeTts}`),
+    e("button",{
+      type:"button",
+      onClick:toggleHudMinimized,
+      "aria-label":"Minimize status bar",
+      title:"Minimize status bar for clean fullscreen view",
+      style:{
+        width:24,
+        height:24,
+        borderRadius:999,
+        border:"1px solid rgba(255,255,255,0.14)",
+        background:"rgba(255,255,255,0.06)",
+        color:"rgba(226,232,240,0.85)",
+        fontSize:11,
+        fontWeight:700,
+        lineHeight:1,
+        display:"inline-flex",
+        alignItems:"center",
+        justifyContent:"center",
+        cursor:"pointer",
+        flexShrink:0,
+      }
+    },"◂")
   );
 });WebSocketStatus.displayName="WebSocketStatus";const useSubtitleDisplay=()=>{const i=useSubtitle();return{subtitleText:reactExports.useMemo(()=>i?i.subtitleText:null,[i==null?void 0:i.subtitleText]),isLoaded:!!i}},SubtitleText=reactExports.memo(({text:i})=>jsxRuntimeExports.jsx(Text,{...canvasStyles.subtitle.text,children:i}));SubtitleText.displayName="SubtitleText";const Subtitle=reactExports.memo(()=>{const{subtitleText:i,isLoaded:o}=useSubtitleDisplay(),{showSubtitle:s}=useSubtitle();return!o||!i||!s?null:jsxRuntimeExports.jsx(Box,{...canvasStyles.subtitle.container,children:jsxRuntimeExports.jsx(SubtitleText,{text:i})})});Subtitle.displayName="Subtitle";function WorkspacePanel(){
   const {baseUrl}=useWebSocket();

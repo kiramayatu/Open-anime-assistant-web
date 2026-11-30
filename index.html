@@ -3,9 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Open-LLM-Vtuber</title>
+    <title>Open Assistant</title>
     <script>
-      window.vtuberVolume = parseFloat(localStorage.getItem('vtuberVolume') || '1.0');
+      (function () {
+        var legacyVol = localStorage.getItem('vtuberVolume');
+        if (legacyVol !== null && localStorage.getItem('assistantVolume') === null) {
+          localStorage.setItem('assistantVolume', legacyVol);
+        }
+        window.assistantVolume = parseFloat(localStorage.getItem('assistantVolume') || '1.0');
+      })();
       (function () {
         function isLoopbackHost(host) {
           var h = String(host || '').toLowerCase();
@@ -25,7 +31,7 @@
             var qKey = new URLSearchParams(window.location.search || '').get('api_key');
             if (qKey && qKey.trim()) {
               var cleanQ = qKey.trim();
-              localStorage.setItem('vtuberApiKey', cleanQ);
+              localStorage.setItem('assistantApiKey', cleanQ);
               try {
                 var cleanUrl = new URL(window.location.href);
                 cleanUrl.searchParams.delete('api_key');
@@ -35,7 +41,14 @@
             }
           } catch (_) {}
           try {
-            var storedKey = stripJsonString(localStorage.getItem('vtuberApiKey'));
+            var storedKey = stripJsonString(localStorage.getItem('assistantApiKey'));
+            if (!storedKey) {
+              var legacyKey = stripJsonString(localStorage.getItem('vtuberApiKey'));
+              if (legacyKey) {
+                localStorage.setItem('assistantApiKey', legacyKey);
+                storedKey = legacyKey;
+              }
+            }
             if (storedKey) return storedKey;
           } catch (_) {}
           try {
@@ -44,7 +57,7 @@
               var u = new URL(rawWs.replace(/^ws(s?):\/\//i, 'http$1://'), window.location.origin);
               var wsKey = (u.searchParams.get('api_key') || '').trim();
               if (wsKey) {
-                localStorage.setItem('vtuberApiKey', wsKey);
+                localStorage.setItem('assistantApiKey', wsKey);
                 return wsKey;
               }
             }
@@ -113,7 +126,7 @@
       })();
     </script>
     <script src="./libs/avatar-runtime.js"></script>
-    <script type="module" crossorigin src="./assets/main-llmprovider-stage4.2.js?v=20261130-ws8"></script>
+    <script type="module" crossorigin src="./assets/main-llmprovider-stage4.2.js?v=20261201-oa1"></script>
     <link rel="stylesheet" crossorigin href="./assets/main-QEkl09-0.css">
     <style id="olv-studio-scrollbar-theme">
       :root, html, body {

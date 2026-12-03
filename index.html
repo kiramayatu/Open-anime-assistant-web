@@ -6,6 +6,13 @@
     <title>Open Assistant</title>
     <script>
       (function () {
+        try {
+          if (new URLSearchParams(window.location.search || '').get('desktopOverlay') === '1') {
+            document.documentElement.classList.add('desktop-overlay-mode');
+          }
+        } catch (_) {}
+      })();
+      (function () {
         var legacyVol = localStorage.getItem('vtuberVolume');
         if (legacyVol !== null && localStorage.getItem('assistantVolume') === null) {
           localStorage.setItem('assistantVolume', legacyVol);
@@ -222,6 +229,48 @@
         [data-tts-studio="managed-tts-providers"] > div[style*="minmax(225px"] {
           grid-template-columns: 1fr !important;
         }
+      }
+      /* Desktop Companion Transparent Live2D / VRM Overlay Mode (?desktopOverlay=1) */
+      html.desktop-overlay-mode,
+      html.desktop-overlay-mode body,
+      html.desktop-overlay-mode #root {
+        background: transparent !important;
+        background-color: transparent !important;
+        background-image: none !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+      }
+      html.desktop-overlay-mode body > :not(#root) {
+        display: none !important;
+      }
+      html.desktop-overlay-mode #root > :not(:has(#live2d-internal-wrapper)):not(:has(canvas)) {
+        display: none !important;
+      }
+      html.desktop-overlay-mode #root > :has(#live2d-internal-wrapper) {
+        position: fixed !important;
+        inset: 0 !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100vw !important;
+        height: 100vh !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: transparent !important;
+        z-index: 1 !important;
+      }
+      html.desktop-overlay-mode #live2d-internal-wrapper,
+      html.desktop-overlay-mode #live2d-internal-wrapper canvas {
+        width: 100vw !important;
+        height: 100vh !important;
+        background: transparent !important;
+      }
+      html.desktop-overlay-mode [data-hud-bar],
+      html.desktop-overlay-mode [data-studio-modal],
+      html.desktop-overlay-mode [data-scope="toast"] {
+        display: none !important;
       }
     </style>
   </head>

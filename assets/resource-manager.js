@@ -108,7 +108,7 @@
       #${PANE_ID} .rm-stat-val {
         font-size: 15px;
         font-weight: 700;
-        color: #f9a8d4;
+        color: #93c5fd;
       }
       #${PANE_ID} .rm-grid {
         display: flex;
@@ -126,7 +126,7 @@
         transition: border-color 0.15s ease;
       }
       #${PANE_ID} .rm-card.rm-enabled {
-        border-color: rgba(236, 72, 153, 0.35);
+        border-color: rgba(59, 130, 246, 0.42);
       }
       #${PANE_ID} .rm-card-top {
         display: flex;
@@ -204,8 +204,8 @@
         transition: transform 0.2s ease;
       }
       #${PANE_ID} .rm-switch input:checked + .rm-slider {
-        background: linear-gradient(135deg, #ec4899, #8b5cf6);
-        border-color: rgba(236, 72, 153, 0.7);
+        background: linear-gradient(135deg, #3b82f6, #2563eb);
+        border-color: rgba(96, 165, 250, 0.75);
       }
       #${PANE_ID} .rm-switch input:checked + .rm-slider::before {
         transform: translateX(20px);
@@ -248,8 +248,8 @@
         background: rgba(255, 255, 255, 0.14);
       }
       #${PANE_ID} .rm-btn.primary {
-        background: linear-gradient(135deg, rgba(236, 72, 153, 0.35), rgba(139, 92, 246, 0.35));
-        border-color: rgba(236, 72, 153, 0.55);
+        background: rgba(37, 99, 235, 0.28);
+        border-color: rgba(59, 130, 246, 0.6);
       }
       #${PANE_ID} .rm-btn.danger {
         color: #fca5a5;
@@ -263,14 +263,88 @@
         font-size: 12.5px;
         padding: 9px 12px;
         border-radius: 10px;
-        background: rgba(236, 72, 153, 0.12);
-        border: 1px solid rgba(236, 72, 153, 0.3);
-        color: #fbcfe8;
+        background: rgba(37, 99, 235, 0.16);
+        border: 1px solid rgba(59, 130, 246, 0.38);
+        color: #bfdbfe;
       }
       #${PANE_ID} .rm-banner.err {
         background: rgba(239, 68, 68, 0.14);
         border-color: rgba(239, 68, 68, 0.38);
         color: #fecaca;
+      }
+      /* Stateless CSS-driven tab switching so React's inline styles are never corrupted */
+      [data-studio-content="pane"].oa-rm-active > :not(#${PANE_ID}) {
+        display: none !important;
+      }
+      /* Mute native active tab highlight while Resources tab is active */
+      [data-studio-nav="rail"].oa-rm-active > button:not(#${NAV_BTN_ID}) {
+        background: rgba(255, 255, 255, 0.025) !important;
+        border-color: transparent !important;
+        color: rgba(226, 232, 240, 0.78) !important;
+        box-shadow: none !important;
+        outline: none !important;
+      }
+      [data-studio-nav="rail"].oa-rm-active > button:not(#${NAV_BTN_ID}) > span {
+        display: none !important;
+      }
+      #${NAV_BTN_ID} {
+        position: relative;
+        width: 100%;
+        text-align: left;
+        padding: 10px 14px 10px 16px;
+        border-radius: 11px;
+        border: 1px solid transparent;
+        background: rgba(255, 255, 255, 0.025);
+        color: rgba(226, 232, 240, 0.78);
+        cursor: pointer;
+        outline: none;
+        box-shadow: none;
+        transition: all 0.15s ease;
+      }
+      #${NAV_BTN_ID}:focus,
+      #${NAV_BTN_ID}:focus-visible {
+        outline: none;
+        box-shadow: none;
+      }
+      #${NAV_BTN_ID}.oa-rm-selected {
+        border-color: rgba(59, 130, 246, 0.75);
+        background: rgba(37, 99, 235, 0.24);
+        color: #ffffff;
+      }
+      #${NAV_BTN_ID} .rm-nav-bar {
+        display: none;
+        position: absolute;
+        left: 0;
+        top: 8px;
+        bottom: 8px;
+        width: 3.5px;
+        border-radius: 4px;
+        background: #60a5fa;
+      }
+      #${NAV_BTN_ID}.oa-rm-selected .rm-nav-bar {
+        display: block;
+      }
+      #${NAV_BTN_ID} .rm-nav-title {
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      #${NAV_BTN_ID}.oa-rm-selected .rm-nav-title {
+        font-weight: 700;
+      }
+      #${NAV_BTN_ID} .rm-nav-sub {
+        font-size: 11px;
+        color: rgba(148, 163, 184, 0.65);
+        margin-top: 2px;
+        line-height: 1.2;
+      }
+      #${NAV_BTN_ID}.oa-rm-selected .rm-nav-sub {
+        color: rgba(147, 197, 253, 0.85);
+      }
+      /* Prevent browser focus ring box from creating a double glow on native tabs */
+      [data-studio-nav="rail"] > button:focus:not(:focus-visible) {
+        outline: none;
+        box-shadow: none;
       }
     `;
     document.head.appendChild(style);
@@ -474,50 +548,33 @@
     active = true;
     ensureStyles();
 
-    // Hide existing React children inside contentPane without unmounting them
-    for (const child of Array.from(contentPane.children)) {
-      if (child.id !== PANE_ID) {
-        child.dataset.rmPrevDisplay = child.style.display || "";
-        child.style.display = "none";
-      }
-    }
+    if (rail) rail.classList.add("oa-rm-active");
+    if (contentPane) contentPane.classList.add("oa-rm-active");
 
     let pane = document.getElementById(PANE_ID);
-    if (!pane) {
+    if (!pane && contentPane) {
       pane = document.createElement("div");
       pane.id = PANE_ID;
       contentPane.appendChild(pane);
     }
-    pane.style.display = "flex";
+    if (pane) pane.style.display = "flex";
 
-    // Highlight our nav button
     const btn = document.getElementById(NAV_BTN_ID);
-    if (btn) {
-      btn.style.background = "linear-gradient(135deg, rgba(236,72,153,0.22), rgba(139,92,246,0.2))";
-      btn.style.borderColor = "rgba(236,72,153,0.5)";
-    }
+    if (btn) btn.classList.add("oa-rm-selected");
 
-    loadAndRender(pane);
+    if (pane) loadAndRender(pane);
   }
 
-  function hideResourcePane(contentPane) {
-    if (!active) return;
+  function hideResourcePane(rail, contentPane) {
     active = false;
     const pane = document.getElementById(PANE_ID);
     if (pane) pane.style.display = "none";
-    if (contentPane) {
-      for (const child of Array.from(contentPane.children)) {
-        if (child.id !== PANE_ID && "rmPrevDisplay" in child.dataset) {
-          child.style.display = child.dataset.rmPrevDisplay;
-          delete child.dataset.rmPrevDisplay;
-        }
-      }
-    }
+    const r = rail || document.querySelector('[data-studio-nav="rail"]');
+    const cp = contentPane || document.querySelector('[data-studio-content="pane"]');
+    if (r) r.classList.remove("oa-rm-active");
+    if (cp) cp.classList.remove("oa-rm-active");
     const btn = document.getElementById(NAV_BTN_ID);
-    if (btn) {
-      btn.style.background = "transparent";
-      btn.style.borderColor = "transparent";
-    }
+    if (btn) btn.classList.remove("oa-rm-selected");
   }
 
   function injectNavButton() {
@@ -527,37 +584,39 @@
       active = false;
       return;
     }
+    ensureStyles();
+
+    // Always attach the single delegated click listener on the rail once per modal mount
+    if (!rail.dataset.rmRailWired) {
+      rail.dataset.rmRailWired = "1";
+      rail.addEventListener(
+        "click",
+        (e) => {
+          const targetBtn =
+            e.target && e.target.closest ? e.target.closest("button, [role='tab']") : null;
+          if (targetBtn && targetBtn.id !== NAV_BTN_ID) {
+            hideResourcePane(rail, contentPane);
+          }
+        },
+        true
+      );
+    }
+
     if (document.getElementById(NAV_BTN_ID)) return;
 
     const btn = document.createElement("button");
     btn.id = NAV_BTN_ID;
     btn.type = "button";
-    btn.style.cssText =
-      "width:100%;text-align:left;padding:10px 12px 10px 14px;border-radius:11px;border:1px solid transparent;background:transparent;color:#f4f1fb;cursor:pointer;transition:background 0.15s ease,border-color 0.15s ease;";
-    const titleDiv = el("div", "", "Resources");
-    titleDiv.style.cssText = "font-size:13.5px;font-weight:700;line-height:1.25;";
-    const subDiv = el("div", "", "Modules & Extras");
-    subDiv.style.cssText =
-      "font-size:11px;color:rgba(244,241,251,0.55);margin-top:2px;line-height:1.2;";
-    btn.append(titleDiv, subDiv);
+    const barSpan = el("span", "rm-nav-bar");
+    const titleDiv = el("div", "rm-nav-title", "Resources");
+    const subDiv = el("div", "rm-nav-sub", "Modules & Extras");
+    btn.append(barSpan, titleDiv, subDiv);
 
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
       showResourcePane(rail, contentPane);
     });
-
-    // Clicking any other native tab button restores the React pane
-    rail.addEventListener(
-      "click",
-      (e) => {
-        const targetBtn = e.target && e.target.closest ? e.target.closest("button") : null;
-        if (targetBtn && targetBtn.id !== NAV_BTN_ID) {
-          hideResourcePane(contentPane);
-        }
-      },
-      true
-    );
 
     rail.appendChild(btn);
   }

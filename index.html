@@ -35,6 +35,26 @@
         }
         function extractCurrentApiKey() {
           try {
+            var hashRaw = (window.location.hash || '').replace(/^#/, '');
+            var hParams = new URLSearchParams(hashRaw);
+            var hKey = hParams.get('api_key');
+            if (hKey && hKey.trim()) {
+              var cleanH = hKey.trim();
+              localStorage.setItem('assistantApiKey', cleanH);
+              try {
+                hParams.delete('api_key');
+                var nextHash = hParams.toString();
+                var cleanUrlH = new URL(window.location.href);
+                window.history.replaceState(
+                  {},
+                  document.title,
+                  cleanUrlH.pathname + cleanUrlH.search + (nextHash ? '#' + nextHash : '')
+                );
+              } catch (_) {}
+              return cleanH;
+            }
+          } catch (_) {}
+          try {
             var qKey = new URLSearchParams(window.location.search || '').get('api_key');
             if (qKey && qKey.trim()) {
               var cleanQ = qKey.trim();
@@ -277,6 +297,7 @@
 
   <body>
     <div id="root"></div>
-    <script src="/assets/resource-manager.js" defer></script>
+    <script src="/assets/resource-manager.js?v=20261214-fix1" defer></script>
+    <script src="/assets/desktop-mode-bridge.js?v=20261214-v3" defer></script>
   </body>
 </html>

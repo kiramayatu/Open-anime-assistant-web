@@ -158,6 +158,47 @@
           }
         } catch (_) {}
       })();
+      (function () {
+        try {
+          if (new URLSearchParams(window.location.search || '').get('desktopOverlay') === '1') return;
+          var NativeWS = window.WebSocket;
+          if (typeof NativeWS === 'function' && !NativeWS.__oaVcHooked) {
+            function isSafeHttpUrl(raw) {
+              try {
+                var u = new URL(String(raw || ''));
+                return u.protocol === 'https:' || u.protocol === 'http:';
+              } catch (_) {
+                return false;
+              }
+            }
+            var WrappedWS = function (url, protocols) {
+              var ws = protocols !== undefined ? new NativeWS(url, protocols) : new NativeWS(url);
+              try {
+                if (String(url || '').indexOf('/client-ws') !== -1) {
+                  ws.addEventListener('message', function (ev) {
+                    if (typeof ev.data !== 'string' || ev.data.indexOf('web-command-open-url') === -1) return;
+                    try {
+                      var msg = JSON.parse(ev.data);
+                      if (msg && msg.type === 'web-command-open-url' && isSafeHttpUrl(msg.url)) {
+                        window.open(msg.url, '_blank', 'noopener,noreferrer');
+                      }
+                    } catch (_) {}
+                  });
+                }
+              } catch (_) {}
+              return ws;
+            };
+            WrappedWS.prototype = NativeWS.prototype;
+            Object.setPrototypeOf(WrappedWS, NativeWS);
+            WrappedWS.CONNECTING = NativeWS.CONNECTING;
+            WrappedWS.OPEN = NativeWS.OPEN;
+            WrappedWS.CLOSING = NativeWS.CLOSING;
+            WrappedWS.CLOSED = NativeWS.CLOSED;
+            WrappedWS.__oaVcHooked = true;
+            window.WebSocket = WrappedWS;
+          }
+        } catch (_) {}
+      })();
     </script>
     <script src="./libs/avatar-runtime.js"></script>
     <script type="module" crossorigin src="./assets/main-llmprovider-stage4.2.js?v=20261201-oa1"></script>
@@ -307,6 +348,8 @@
     <script src="/assets/resource-manager.js?v=20261214-fix1" defer></script>
     <script src="/assets/desktop-mode-bridge.js?v=20261214-v3" defer></script>
     <script src="/assets/external-skill-importer.js?v=20261217-v1" defer></script>
+    <script src="/assets/custom-commands.js?v=20261217-v2" defer></script>
+    <script src="/assets/manga-editor.js?v=20261217-v4" defer></script>
     <script src="/assets/mobile-pwa.js?v=20261217-v1" defer></script>
   </body>
 </html>

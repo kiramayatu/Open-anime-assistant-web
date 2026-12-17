@@ -548,6 +548,13 @@
     active = true;
     ensureStyles();
 
+    if (rail) rail.classList.remove("oa-vc-active");
+    if (contentPane) contentPane.classList.remove("oa-vc-active");
+    const vcPane = document.getElementById("oa-vc-content-pane");
+    if (vcPane) vcPane.style.display = "none";
+    const vcBtn = document.getElementById("oa-vc-nav-btn");
+    if (vcBtn) vcBtn.classList.remove("oa-vc-selected");
+
     if (rail) rail.classList.add("oa-rm-active");
     if (contentPane) contentPane.classList.add("oa-rm-active");
 

@@ -21,6 +21,9 @@
     open: false,
     projects: [],
     fonts: [],
+    series: [],
+    presets: [],
+    exportOpen: false,
     project: null,
     selectedId: null,
     canvasMode: "translated",
@@ -146,7 +149,29 @@
   }
   function payload() {
     const p = S.project;
-    return { bubbles: p.bubbles, glossary: p.glossary, target_language: p.target_language };
+    return {
+      bubbles: p.bubbles,
+      glossary: p.glossary,
+      target_language: p.target_language,
+      series_id: p.series_id || "",
+      chapter_label: p.chapter_label || "",
+      page_order: p.page_order || 0,
+    };
+  }
+  function chapterPages() {
+    if (!S.projects.length) return [];
+    const cur = S.project;
+    let list = S.projects.slice();
+    if (cur && cur.chapter_label) {
+      const same = list.filter((p) => p.chapter_label === cur.chapter_label);
+      if (same.length > 0) list = same;
+    }
+    list.sort((a, b) => {
+      const oa = a.page_order || 0, ob = b.page_order || 0;
+      if (oa !== ob) return oa - ob;
+      return String(a.source_filename || "").localeCompare(String(b.source_filename || ""));
+    });
+    return list;
   }
 
   // -------------------------------------------------------------------- styles
@@ -218,8 +243,15 @@
       .oa-ms-toast.err{border-color:#ef4444}
       .oa-ms-empty{margin:auto;max-width:420px;text-align:center;color:#94a3b8;line-height:1.5;padding:30px}
       .oa-ms-gloss{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 10px;border-radius:9px;border:1px solid rgba(148,163,184,.25);background:#0f172a}
-      #${NAV_BTN_ID}{position:relative;width:100%;text-align:left;padding:10px 14px 10px 16px;border-radius:11px;border:1px solid transparent;background:rgba(255,255,255,.025);color:rgba(226,232,240,.78);cursor:pointer;margin-top:4px}
-      #${NAV_BTN_ID}:hover{background:rgba(255,255,255,.07)}
+      .oa-ms-filmstrip{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:10px;background:#0f172a;border:1px solid rgba(148,163,184,.22);overflow-x:auto;flex-shrink:0}
+      .oa-ms-fitem{display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:8px;border:1px solid rgba(148,163,184,.28);background:#111827;color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0}
+      .oa-ms-fitem:hover{background:#1e293b}
+      .oa-ms-fitem.on{background:#2563eb;border-color:#60a5fa;color:#fff}
+      .oa-ms-expwrap{position:relative;display:inline-flex}
+      .oa-ms-expmenu{position:absolute;right:0;top:calc(100% + 6px);min-width:210px;background:#111827;border:1px solid rgba(148,163,184,.35);border-radius:10px;padding:5px;display:flex;flex-direction:column;gap:3px;z-index:100005;box-shadow:0 12px 32px rgba(0,0,0,.55)}
+      .oa-ms-expmenu button{width:100%;text-align:left;padding:7px 10px;border:0;border-radius:7px;background:transparent;color:#e5e7eb;font-size:12px;font-weight:600;cursor:pointer}
+      .oa-ms-expmenu button:hover{background:#1f2937}
+      .oa-ms-badge{display:inline-flex;align-items:center;padding:2px 6px;border-radius:6px;font-size:10px;font-weight:700;background:rgba(99,102,241,.2);color:#a5b4fc;border:1px solid rgba(129,140,248,.35)}
     `;
     document.head.appendChild(st);
   }
@@ -237,6 +269,20 @@
       S.projects = (await api("/api/manga/projects")).projects || [];
     } catch (_) {
       S.projects = [];
+    }
+  }
+  async function loadSeries() {
+    try {
+      S.series = (await api("/api/manga/series")).series || [];
+    } catch (_) {
+      S.series = [];
+    }
+  }
+  async function loadPresets() {
+    try {
+      S.presets = (await api("/api/manga/style-presets")).presets || [];
+    } catch (_) {
+      S.presets = [];
     }
   }
   async function loadProject(artifactId) {
@@ -553,12 +599,97 @@
     document.removeEventListener("keydown", onKey, true);
     els = {};
   }
+  async function actExportChapter(fmt) {
+    S.exportOpen = false;
+    renderExportMenu();
+    const pages = chapterPages();
+    if (!pages.length) return toast("No pages available to export.", true);
+    setBusy(`Exporting chapter (${fmt.toUpperCase()})…`);
+    try {
+      const headers = { "Content-Type": "application/json" };
+      const key = getApiKey();
+      if (key) headers.Authorization = "Bearer " + key;
+      const chapterName = (S.project && (S.project.chapter_label || S.project.source_filename)) || "manga_chapter";
+      const resp = await fetch(getBaseUrl() + "/api/manga/projects/export-chapter", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          project_ids: pages.map((p) => p.translated_artifact_id),
+          format: fmt,
+          chapter_name: chapterName,
+        }),
+      });
+      if (!resp.ok) {
+        let msg = "HTTP " + resp.status;
+        try { const j = await resp.json(); if (j && j.detail) msg = j.detail; } catch (_) {}
+        throw new Error(msg);
+      }
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const safe = String(chapterName).replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+|[._-]+$/g, "").slice(0, 60) || "manga_chapter";
+      const a = el("a", { href: url, download: `${safe}.${fmt}` });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+      toast(`Exported ${pages.length} page(s) as ${fmt.toUpperCase()}.`);
+    } catch (err) {
+      toast("Chapter export failed: " + err.message, true);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function actApplyStyleToChapter() {
+    const b = sel();
+    const pages = chapterPages();
+    if (!b || !pages.length) return;
+    if (!window.confirm(`Apply this bubble style to every bubble across all ${pages.length} page(s) in this chapter and save them?`)) return;
+    setBusy(`Applying style across ${pages.length} page(s)…`);
+    try {
+      const r = await api("/api/manga/projects/apply-style", "POST", {
+        project_ids: pages.map((p) => p.translated_artifact_id),
+        style: b.style,
+      });
+      if (S.project) {
+        for (const bb of S.project.bubbles) bb.style = JSON.parse(JSON.stringify(b.style));
+        await actPreview(true);
+        markDirty(false);
+        try {
+          for (const aid of (r.updated_ids || [])) {
+            window.dispatchEvent(new CustomEvent("oa-manga-saved", { detail: { artifactId: aid } }));
+          }
+        } catch (_) {}
+      }
+      toast(`Applied style to ${r.updated_count || 0} page(s).`);
+    } catch (err) {
+      toast("Chapter style apply failed: " + err.message, true);
+    } finally {
+      setBusy("");
+    }
+  }
+  async function stepChapterPage(delta) {
+    const pages = chapterPages();
+    if (pages.length < 2 || !S.project) return;
+    const idx = pages.findIndex((p) => p.translated_artifact_id === S.project.translated_artifact_id);
+    const next = idx + delta;
+    if (next < 0 || next >= pages.length) return;
+    if (!confirmDiscard()) return;
+    await loadProject(pages[next].translated_artifact_id);
+  }
   function onKey(e) {
-    if (e.key === "Escape" && S.open) {
-      const t = e.target && e.target.tagName;
-      if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
+    if (!S.open) return;
+    const t = e.target && e.target.tagName;
+    if (t === "INPUT" || t === "TEXTAREA" || t === "SELECT") return;
+    if (e.key === "Escape") {
+      if (S.exportOpen) { S.exportOpen = false; renderExportMenu(); return; }
       e.stopPropagation();
       closeStudio();
+    } else if (e.key === "[") {
+      e.preventDefault();
+      stepChapterPage(-1);
+    } else if (e.key === "]") {
+      e.preventDefault();
+      stepChapterPage(1);
     }
   }
 
@@ -579,22 +710,25 @@
 
     els.btnVerify = el("button", { class: "oa-ms-btn warn", text: "🔍 Verify All (AI)", onclick: actVerify });
     els.btnSave = el("button", { class: "oa-ms-btn primary", text: "💾 Re-Render & Save", onclick: actSave });
-    els.btnExport = el("button", { class: "oa-ms-btn", text: "⬇ Export PNG", onclick: actExport });
+    els.btnExport = el("button", { class: "oa-ms-btn", text: "⬇ Export ▾", onclick: (e) => { e.stopPropagation(); S.exportOpen = !S.exportOpen; renderExportMenu(); } });
+    els.exportMenu = el("div", { class: "oa-ms-expmenu", style: "display:none" });
+    const expWrap = el("div", { class: "oa-ms-expwrap" }, els.btnExport, els.exportMenu);
 
     const top = el("div", { class: "oa-ms-top" },
       el("div", { class: "oa-ms-row" },
         el("button", { class: "oa-ms-btn", text: "← Back to Chat", onclick: closeStudio }),
         el("span", { class: "oa-ms-title", text: "🈳 Manga Translation Studio" }),
         els.projSel, els.langSel),
-      el("div", { class: "oa-ms-row" }, els.busyLbl, els.btnVerify, els.btnSave, els.btnExport));
+      el("div", { class: "oa-ms-row" }, els.busyLbl, els.btnVerify, els.btnSave, expWrap));
 
     // left
     els.canvasBar = el("div", { class: "oa-ms-row", style: "justify-content:space-between" });
     els.splitRow = el("div", { class: "oa-ms-row" });
     els.stage = el("div", { class: "oa-ms-stage" });
-    const left = el("div", { class: "oa-ms-left" }, els.canvasBar, els.splitRow, els.stage,
+    els.filmstrip = el("div", { class: "oa-ms-filmstrip", style: "display:none" });
+    const left = el("div", { class: "oa-ms-left" }, els.canvasBar, els.splitRow, els.stage, els.filmstrip,
       el("div", { class: "oa-ms-row", style: "justify-content:space-between" }, els.dirty,
-        el("span", { class: "oa-ms-muted", text: "Drag a box to move · corner to resize · “Draw Bubble” to add a missed one" })));
+        el("span", { class: "oa-ms-muted", text: "Drag a box to move · corner to resize · [ / ] to flip chapter pages" })));
 
     // right
     els.tabs = el("div", { class: "oa-ms-tabs" });
@@ -606,11 +740,53 @@
     return els.root;
   }
 
+  function renderExportMenu() {
+    if (!els.exportMenu) return;
+    els.exportMenu.style.display = S.exportOpen ? "flex" : "none";
+    if (!S.exportOpen) return;
+    const n = chapterPages().length;
+    els.exportMenu.textContent = "";
+    els.exportMenu.appendChild(el("button", { text: "🖼 Current Page (PNG)", onclick: () => { S.exportOpen = false; renderExportMenu(); actExport(); } }));
+    els.exportMenu.appendChild(el("button", { text: `📚 Chapter CBZ (${n} pg)`, onclick: () => actExportChapter("cbz") }));
+    els.exportMenu.appendChild(el("button", { text: `📦 Chapter ZIP + Transcript (${n} pg)`, onclick: () => actExportChapter("zip") }));
+    els.exportMenu.appendChild(el("button", { text: `📄 Chapter PDF (${n} pg)`, onclick: () => actExportChapter("pdf") }));
+  }
+
+  function renderFilmstrip() {
+    if (!els.filmstrip) return;
+    const pages = chapterPages();
+    if (pages.length <= 1) {
+      els.filmstrip.style.display = "none";
+      return;
+    }
+    els.filmstrip.style.display = "flex";
+    els.filmstrip.textContent = "";
+    const curId = S.project ? S.project.translated_artifact_id : "";
+    const curIdx = pages.findIndex((p) => p.translated_artifact_id === curId);
+    els.filmstrip.appendChild(el("button", { class: "oa-ms-btn", style: "padding:4px 8px;flex-shrink:0", text: "◀ Prev", disabled: curIdx <= 0 ? "disabled" : null, onclick: () => stepChapterPage(-1) }));
+    pages.forEach((p, idx) => {
+      const active = p.translated_artifact_id === curId;
+      const lbl = `P${idx + 1} · ${(p.source_filename || p.translated_filename || "page").slice(0, 18)}`;
+      els.filmstrip.appendChild(el("button", {
+        class: "oa-ms-fitem" + (active ? " on" : ""),
+        title: `${p.source_filename} (${p.bubble_count} bubbles)`,
+        text: lbl,
+        onclick: async () => {
+          if (active || !confirmDiscard()) return;
+          await loadProject(p.translated_artifact_id);
+        },
+      }));
+    });
+    els.filmstrip.appendChild(el("button", { class: "oa-ms-btn", style: "padding:4px 8px;flex-shrink:0", text: "Next ▶", disabled: curIdx < 0 || curIdx >= pages.length - 1 ? "disabled" : null, onclick: () => stepChapterPage(1) }));
+  }
+
   function renderAll() {
     if (!els.root) return;
     renderTopbar();
+    renderExportMenu();
     renderCanvasToolbar();
     renderCanvas();
+    renderFilmstrip();
     renderTabs();
     renderPane();
   }
@@ -868,6 +1044,53 @@
       els.pane.appendChild(el("div", { class: "oa-ms-muted", text: "Select a bubble first." }));
       return;
     }
+    // Style Presets Card
+    const presetPills = el("div", { class: "oa-ms-pills" }, S.presets.map((pr) => {
+      const wrap = el("span", { style: "display:inline-flex;align-items:center;gap:2px" },
+        el("button", {
+          class: "oa-ms-pill",
+          text: pr.name,
+          title: "Apply preset",
+          onclick: () => applyStyle((s) => Object.assign(s, JSON.parse(JSON.stringify(pr.style)))),
+        }));
+      if (!pr.builtin) {
+        wrap.appendChild(el("button", {
+          class: "oa-ms-btn",
+          style: "padding:3px 6px;font-size:10px",
+          text: "✕",
+          title: "Delete custom preset",
+          onclick: async () => {
+            try {
+              await api("/api/manga/style-presets/" + encodeURIComponent(pr.preset_id), "DELETE");
+              await loadPresets();
+              renderStylePane();
+            } catch (err) { toast("Delete failed: " + err.message, true); }
+          },
+        }));
+      }
+      return wrap;
+    }));
+    const pagesCount = chapterPages().length;
+    els.pane.appendChild(el("div", { class: "oa-ms-card" },
+      el("div", { class: "oa-ms-row", style: "justify-content:space-between" },
+        el("span", { class: "oa-ms-lbl", text: "Style Presets" }),
+        el("button", {
+          class: "oa-ms-btn",
+          style: "padding:3px 8px;font-size:11px",
+          text: "＋ Save Current",
+          onclick: async () => {
+            const name = window.prompt("Name for this style preset (e.g. Shout, Thought):");
+            if (!name || !name.trim()) return;
+            try {
+              await api("/api/manga/style-presets", "POST", { name: name.trim(), style: b.style });
+              await loadPresets();
+              renderStylePane();
+              toast("Saved style preset: " + name.trim());
+            } catch (err) { toast("Save preset failed: " + err.message, true); }
+          },
+        })),
+      presetPills,
+      pagesCount > 1 ? el("button", { class: "oa-ms-btn", text: `✨ Apply Current Style to All ${pagesCount} Chapter Pages`, onclick: actApplyStyleToChapter }) : null));
     const st = b.style;
     const fontSel = el("select", { class: "oa-ms-sel", onchange: (e) => applyStyle((s) => (s.font_id = e.target.value)) },
       el("option", { value: "", text: "Default (auto CJK-friendly)" }),
@@ -920,6 +1143,97 @@
     if (S.tab !== "glossary") return;
     const p = S.project;
     els.pane.textContent = "";
+
+    // Shared Series Glossary Card
+    const activeSeries = S.series.find((s) => s.series_id === p.series_id) || null;
+    const seriesSel = el("select", {
+      class: "oa-ms-sel",
+      onchange: (e) => {
+        p.series_id = e.target.value;
+        markDirty(true);
+        renderGlossaryPane();
+      },
+    },
+      el("option", { value: "", text: "No series (this page only)" }),
+      S.series.map((s) => el("option", { value: s.series_id, text: `${s.name} (${Object.keys(s.glossary || {}).length} terms)` })));
+    seriesSel.value = p.series_id || "";
+
+    const seriesCard = el("div", { class: "oa-ms-card" },
+      el("div", { class: "oa-ms-row", style: "justify-content:space-between" },
+        el("span", { class: "oa-ms-lbl", text: "Shared Series Glossary" }),
+        el("div", { class: "oa-ms-row", style: "gap:5px" },
+          el("button", {
+            class: "oa-ms-btn",
+            style: "padding:3px 8px;font-size:11px",
+            text: "＋ New Series",
+            onclick: async () => {
+              const name = window.prompt("Series name (e.g. Frieren, One Piece):");
+              if (!name || !name.trim()) return;
+              try {
+                const r = await api("/api/manga/series", "POST", { name: name.trim(), default_target_language: p.target_language });
+                await loadSeries();
+                p.series_id = r.series.series_id;
+                markDirty(true);
+                renderGlossaryPane();
+                toast("Created series: " + r.series.name);
+              } catch (err) { toast("Create series failed: " + err.message, true); }
+            },
+          }),
+          activeSeries ? el("button", {
+            class: "oa-ms-btn danger",
+            style: "padding:3px 8px;font-size:11px",
+            text: "🗑",
+            title: "Delete series glossary",
+            onclick: async () => {
+              if (!window.confirm(`Delete series "${activeSeries.name}"?`)) return;
+              try {
+                await api("/api/manga/series/" + encodeURIComponent(activeSeries.series_id), "DELETE");
+                p.series_id = "";
+                await loadSeries();
+                markDirty(true);
+                renderGlossaryPane();
+              } catch (err) { toast("Delete failed: " + err.message, true); }
+            },
+          }) : null)),
+      seriesSel);
+
+    if (activeSeries) {
+      const sSrc = el("input", { class: "oa-ms-in", type: "text", maxlength: "80", placeholder: "Series term (e.g. 先生)" });
+      const sDst = el("input", { class: "oa-ms-in", type: "text", maxlength: "80", placeholder: "Locked across all pages" });
+      const addSeriesTerm = async () => {
+        const k = sSrc.value.trim(), v = sDst.value.trim();
+        if (!k || !v) return;
+        const nextG = { ...(activeSeries.glossary || {}), [k]: v };
+        try {
+          await api("/api/manga/series/" + encodeURIComponent(activeSeries.series_id), "PUT", { glossary: nextG });
+          await loadSeries();
+          renderGlossaryPane();
+          toast(`Added "${k}" → "${v}" to ${activeSeries.name}`);
+        } catch (err) { toast("Series update failed: " + err.message, true); }
+      };
+      seriesCard.appendChild(el("div", { class: "oa-ms-two" }, sSrc, sDst));
+      seriesCard.appendChild(el("button", { class: "oa-ms-btn primary", style: "align-self:flex-start", text: "Add to Series", onclick: addSeriesTerm }));
+      const sEntries = Object.entries(activeSeries.glossary || {});
+      seriesCard.appendChild(el("div", { class: "oa-ms-field" }, sEntries.length ? sEntries.map(([k, v]) =>
+        el("div", { class: "oa-ms-gloss" },
+          el("span", {}, el("span", { class: "oa-ms-badge", text: "SERIES" }), " ", el("strong", { text: k }), " → ", el("span", { style: "color:#93c5fd;font-weight:600", text: v })),
+          el("button", {
+            class: "oa-ms-btn",
+            text: "✕",
+            onclick: async () => {
+              const nextG = { ...(activeSeries.glossary || {}) };
+              delete nextG[k];
+              try {
+                await api("/api/manga/series/" + encodeURIComponent(activeSeries.series_id), "PUT", { glossary: nextG });
+                await loadSeries();
+                renderGlossaryPane();
+              } catch (err) { toast("Update failed: " + err.message, true); }
+            },
+          }))) : el("div", { class: "oa-ms-muted", text: "No shared terms in this series yet." })));
+    }
+    els.pane.appendChild(seriesCard);
+
+    // Page-Only Glossary Card
     const src = el("input", { class: "oa-ms-in", type: "text", maxlength: "80", placeholder: "Original (e.g. 先生)" });
     const dst = el("input", { class: "oa-ms-in", type: "text", maxlength: "80", placeholder: "Locked translation (e.g. Sensei)" });
     const add = () => {
@@ -930,13 +1244,34 @@
       markDirty(true);
       renderGlossaryPane();
     };
-    els.pane.appendChild(el("div", { class: "oa-ms-muted", text: "Lock character names, honorifics, and skills. These terms are sent with every re-translation and AI verification." }));
-    els.pane.appendChild(el("div", { class: "oa-ms-two" }, src, dst));
-    els.pane.appendChild(el("button", { class: "oa-ms-btn primary", style: "align-self:flex-start", text: "Add term", onclick: add }));
     const entries = Object.entries(p.glossary);
-    els.pane.appendChild(el("div", { class: "oa-ms-field" }, entries.length ? entries.map(([k, v]) =>
-      el("div", { class: "oa-ms-gloss" }, el("span", {}, el("strong", { text: k }), " → ", el("span", { style: "color:#93c5fd;font-weight:600", text: v })),
-        el("button", { class: "oa-ms-btn", text: "✕", onclick: () => { delete p.glossary[k]; markDirty(true); renderGlossaryPane(); } }))) : el("div", { class: "oa-ms-muted", text: "No glossary terms yet." })));
+    els.pane.appendChild(el("div", { class: "oa-ms-card" },
+      el("span", { class: "oa-ms-lbl", text: "This Page Glossary (overrides series)" }),
+      el("div", { class: "oa-ms-muted", text: "Lock names, honorifics, and skills for this page. Sent with every re-translation and AI verification." }),
+      el("div", { class: "oa-ms-two" }, src, dst),
+      el("button", { class: "oa-ms-btn primary", style: "align-self:flex-start", text: "Add Page Term", onclick: add }),
+      el("div", { class: "oa-ms-field" }, entries.length ? entries.map(([k, v]) =>
+        el("div", { class: "oa-ms-gloss" },
+          el("span", {}, el("strong", { text: k }), " → ", el("span", { style: "color:#93c5fd;font-weight:600", text: v })),
+          el("div", { class: "oa-ms-row", style: "gap:4px" },
+            activeSeries ? el("button", {
+              class: "oa-ms-btn",
+              style: "padding:3px 7px;font-size:11px",
+              text: "↑ Series",
+              title: `Promote to ${activeSeries.name}`,
+              onclick: async () => {
+                const nextG = { ...(activeSeries.glossary || {}), [k]: v };
+                try {
+                  await api("/api/manga/series/" + encodeURIComponent(activeSeries.series_id), "PUT", { glossary: nextG });
+                  delete p.glossary[k];
+                  await loadSeries();
+                  markDirty(true);
+                  renderGlossaryPane();
+                  toast(`Promoted "${k}" to ${activeSeries.name}`);
+                } catch (err) { toast("Promote failed: " + err.message, true); }
+              },
+            }) : null,
+            el("button", { class: "oa-ms-btn", text: "✕", onclick: () => { delete p.glossary[k]; markDirty(true); renderGlossaryPane(); } })))) : el("div", { class: "oa-ms-muted", text: "No page-specific terms yet." }))));
   }
 
   // --------------------------------------------------------------------- entry
@@ -957,7 +1292,7 @@
     document.addEventListener("keydown", onKey, true);
     renderAll();
     setBusy("Opening Manga Studio…");
-    await Promise.all([loadFonts(), loadProjects()]);
+    await Promise.all([loadFonts(), loadProjects(), loadSeries(), loadPresets()]);
     setBusy("");
     const id = opts.artifactId || artifactIdFromUrl(opts.imageUrl) || (S.projects[0] && S.projects[0].translated_artifact_id) || "";
     if (id) await loadProject(id);

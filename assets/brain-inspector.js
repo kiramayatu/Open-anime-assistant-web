@@ -381,8 +381,320 @@
       }
     });
 
-    pane.append(top, statusBar, pillsBox, searchIn, dupBox, listBox);
+    pane.append(top, statusBar);
+
+    // Sub-tab switcher: Memories & Duplicates | Chat Backup & Cloud Import
+    const subTabs = document.createElement("div");
+    subTabs.className = "bi-pills";
+    const tabMemBtn = document.createElement("button");
+    tabMemBtn.className = "bi-pill on";
+    tabMemBtn.textContent = "🧠 Memories & Duplicates";
+    const tabImpBtn = document.createElement("button");
+    tabImpBtn.className = "bi-pill";
+    tabImpBtn.textContent = "📦 Chat Backup & Cloud Import";
+    subTabs.append(tabMemBtn, tabImpBtn);
+
+    const memWrap = document.createElement("div");
+    memWrap.style.cssText = "display:flex;flex-direction:column;gap:10px;";
+    memWrap.append(pillsBox, searchIn, dupBox, listBox);
+
+    const impWrap = document.createElement("div");
+    impWrap.style.cssText = "display:none;flex-direction:column;gap:12px;";
+    buildBackupImportSection(impWrap, statusBar, loadAll);
+
+    tabMemBtn.addEventListener("click", () => {
+      tabMemBtn.classList.add("on"); tabImpBtn.classList.remove("on");
+      memWrap.style.display = "flex"; impWrap.style.display = "none";
+      dupBtn.style.display = "";
+    });
+    tabImpBtn.addEventListener("click", () => {
+      tabImpBtn.classList.add("on"); tabMemBtn.classList.remove("on");
+      memWrap.style.display = "none"; impWrap.style.display = "flex";
+      dupBtn.style.display = "none";
+    });
+
+    pane.append(subTabs, memWrap, impWrap);
     loadAll();
+  }
+
+  function buildBackupImportSection(container, statusBar, onBrainUpdated) {
+    // 1. Export / Backup Hana's Chats
+    const expCard = document.createElement("div");
+    expCard.className = "bi-card";
+    const expTitle = document.createElement("div");
+    expTitle.style.cssText = "font-weight:700;font-size:13.5px;";
+    expTitle.textContent = "Backup Hana's Chat History";
+    const expSub = document.createElement("div");
+    expSub.style.cssText = "font-size:12px;color:#94a3b8;";
+    expSub.textContent = "Download all conversations for the active character as portable JSON (re-importable) or readable Markdown.";
+    const expRow = document.createElement("div");
+    expRow.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
+
+    async function downloadExport(fmt, ext) {
+      statusBar.textContent = `Exporting chat history (${fmt.toUpperCase()})…`;
+      try {
+        const headers = {};
+        const key = getApiKey();
+        if (key) headers.Authorization = "Bearer " + key;
+        const resp = await fetch(getBaseUrl() + `/api/chat-history/export?format=${encodeURIComponent(fmt)}`, { headers });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `hana_chat_backup.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 2500);
+        statusBar.textContent = `Exported hana_chat_backup.${ext} ✓`;
+      } catch (err) {
+        statusBar.textContent = "Export failed: " + err.message;
+      }
+    }
+
+    const btnJson = document.createElement("button");
+    btnJson.className = "bi-btn primary";
+    btnJson.textContent = "⬇ Export All Chats (JSON)";
+    btnJson.addEventListener("click", () => downloadExport("json", "json"));
+    const btnMd = document.createElement("button");
+    btnMd.className = "bi-btn";
+    btnMd.textContent = "⬇ Export Readable Markdown (.md)";
+    btnMd.addEventListener("click", () => downloadExport("markdown", "md"));
+    expRow.append(btnJson, btnMd);
+    expCard.append(expTitle, expSub, expRow);
+
+    // 2. Import from ChatGPT / Claude / Gemini / Other AI + Distill to Memories & Skills
+    const impCard = document.createElement("div");
+    impCard.className = "bi-card";
+    const impTitle = document.createElement("div");
+    impTitle.style.cssText = "font-weight:700;font-size:13.5px;";
+    impTitle.textContent = "Import from ChatGPT, Claude, Gemini, or Other Agents";
+    const impSub = document.createElement("div");
+    impSub.style.cssText = "font-size:12px;color:#94a3b8;";
+    impSub.textContent = "Upload conversations.json (ChatGPT/Claude), Gemini JSON, Open Assistant backup, or a .txt/.md transcript. Hana can save the chats and distill your facts & workflows into Memories and Skills.";
+
+    const fileIn = document.createElement("input");
+    fileIn.type = "file";
+    fileIn.accept = ".json,.md,.txt";
+    fileIn.className = "bi-in";
+
+    const previewBox = document.createElement("div");
+    previewBox.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+    const reviewBox = document.createElement("div");
+    reviewBox.style.cssText = "display:flex;flex-direction:column;gap:8px;";
+
+    let loadedFile = null; // { filename, b64, convs, selected: Set }
+
+    fileIn.addEventListener("change", async () => {
+      const f = fileIn.files && fileIn.files[0];
+      if (!f) return;
+      if (f.size > 25 * 1024 * 1024) {
+        statusBar.textContent = "File exceeds the 25 MB limit.";
+        return;
+      }
+      statusBar.textContent = `Parsing ${f.name}…`;
+      previewBox.textContent = "";
+      reviewBox.textContent = "";
+      try {
+        const buf = new Uint8Array(await f.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < buf.length; i += 0x8000) {
+          bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        }
+        const b64 = btoa(bin);
+        const parsed = await apiReq("/api/chat-history/parse", "POST", { filename: f.name, data_base64: b64 });
+        loadedFile = {
+          filename: f.name,
+          b64,
+          convs: parsed.conversations || [],
+          selected: new Set((parsed.conversations || []).map((c) => c.temp_id)),
+        };
+        statusBar.textContent = `Detected ${parsed.detected_format.toUpperCase()} export · ${parsed.conversation_count} conversation(s) (${parsed.total_messages} messages).`;
+        renderParsedPreview();
+      } catch (err) {
+        statusBar.textContent = "Parse failed: " + err.message;
+      }
+    });
+
+    function renderParsedPreview() {
+      previewBox.textContent = "";
+      if (!loadedFile) return;
+      const optRow = document.createElement("div");
+      optRow.style.cssText = "display:flex;gap:14px;flex-wrap:wrap;font-size:12px;";
+      const chkHist = document.createElement("input");
+      chkHist.type = "checkbox"; chkHist.checked = true;
+      const lblHist = document.createElement("label");
+      lblHist.style.cssText = "display:flex;align-items:center;gap:5px;cursor:pointer;";
+      lblHist.append(chkHist, "Save into Hana's Chat History");
+
+      const chkBrain = document.createElement("input");
+      chkBrain.type = "checkbox"; chkBrain.checked = true;
+      const lblBrain = document.createElement("label");
+      lblBrain.style.cssText = "display:flex;align-items:center;gap:5px;cursor:pointer;";
+      lblBrain.append(chkBrain, "Analyze & Extract Memories + Skills (AI)");
+      optRow.append(lblHist, lblBrain);
+
+      const list = document.createElement("div");
+      list.style.cssText = "display:flex;flex-direction:column;gap:4px;max-height:170px;overflow-y:auto;padding:6px;border-radius:8px;background:rgba(2,6,23,0.45);border:1px solid rgba(148,163,184,0.18);";
+      for (const c of loadedFile.convs) {
+        const row = document.createElement("label");
+        row.style.cssText = "display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;padding:3px 4px;";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = loadedFile.selected.has(c.temp_id);
+        cb.addEventListener("change", () => {
+          if (cb.checked) loadedFile.selected.add(c.temp_id);
+          else loadedFile.selected.delete(c.temp_id);
+        });
+        const txt = document.createElement("span");
+        txt.textContent = `${c.title} (${c.message_count} msgs)`;
+        row.append(cb, txt);
+        list.appendChild(row);
+      }
+
+      const runBtn = document.createElement("button");
+      runBtn.className = "bi-btn primary";
+      runBtn.style.alignSelf = "flex-start";
+      runBtn.textContent = "✨ Import & Analyze Selected";
+      runBtn.addEventListener("click", async () => {
+        const ids = Array.from(loadedFile.selected);
+        if (!ids.length) { statusBar.textContent = "Select at least one conversation."; return; }
+        runBtn.disabled = true;
+        statusBar.textContent = chkBrain.checked
+          ? "Importing chats & analyzing for memories and skills (this may take ~15–30s)…"
+          : "Importing selected chats…";
+        try {
+          const res = await apiReq("/api/chat-history/import", "POST", {
+            filename: loadedFile.filename,
+            data_base64: loadedFile.b64,
+            selected_ids: ids,
+            save_to_history: chkHist.checked,
+            analyze_brain: chkBrain.checked,
+          });
+          const mems = (res.analysis && res.analysis.memories) || [];
+          const sks = (res.analysis && res.analysis.skills) || [];
+          statusBar.textContent = `Imported ${res.imported_history_count} chat(s) · Extracted ${mems.length} memory candidate(s) & ${sks.length} skill candidate(s).`;
+          if (mems.length || sks.length) {
+            renderDistilledReview(mems, sks);
+          } else {
+            reviewBox.textContent = "";
+          }
+        } catch (err) {
+          statusBar.textContent = "Import failed: " + err.message;
+        } finally {
+          runBtn.disabled = false;
+        }
+      });
+
+      previewBox.append(optRow, list, runBtn);
+    }
+
+    function renderDistilledReview(mems, sks) {
+      reviewBox.textContent = "";
+      const card = document.createElement("div");
+      card.className = "bi-card";
+      card.style.borderColor = "rgba(96,165,250,0.45)";
+      const title = document.createElement("div");
+      title.style.cssText = "font-weight:700;font-size:13.5px;color:#93c5fd;";
+      title.textContent = "Review & Approve Extracted Memories & Skills";
+      card.appendChild(title);
+
+      const memChecks = [];
+      if (mems.length) {
+        const ml = document.createElement("div");
+        ml.style.cssText = "font-size:11.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;";
+        ml.textContent = `Candidate Memories (${mems.length})`;
+        card.appendChild(ml);
+        for (const m of mems) {
+          const row = document.createElement("div");
+          row.style.cssText = "display:flex;align-items:center;gap:8px;";
+          const cb = document.createElement("input");
+          cb.type = "checkbox"; cb.checked = true;
+          const cat = document.createElement("span");
+          cat.className = "bi-cat";
+          cat.textContent = m.category || "profile";
+          const inp = document.createElement("input");
+          inp.className = "bi-in";
+          inp.value = m.content || "";
+          row.append(cb, cat, inp);
+          card.appendChild(row);
+          memChecks.push({ cb, inp, category: m.category || "profile" });
+        }
+      }
+
+      const skillChecks = [];
+      if (sks.length) {
+        const sl = document.createElement("div");
+        sl.style.cssText = "font-size:11.5px;font-weight:700;color:#94a3b8;text-transform:uppercase;margin-top:6px;";
+        sl.textContent = `Candidate Skills (${sks.length})`;
+        card.appendChild(sl);
+        for (const s of sks) {
+          const verdict = (s.security && s.security.verdict) || "safe";
+          const blocked = verdict === "blocked";
+          const warning = verdict === "warning" || verdict === "caution";
+          const row = document.createElement("div");
+          row.className = "bi-card";
+          if (blocked) row.style.borderColor = "rgba(239,68,68,0.55)";
+          else if (warning) row.style.borderColor = "rgba(245,158,11,0.55)";
+          const topR = document.createElement("div");
+          topR.className = "bi-row";
+          const lbl = document.createElement("label");
+          lbl.style.cssText = "display:flex;align-items:center;gap:6px;font-weight:700;font-size:12.5px;cursor:pointer;";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = !blocked && !warning;
+          cb.disabled = blocked;
+          lbl.append(cb, s.name);
+          const badge = document.createElement("span");
+          badge.className = "bi-cat";
+          badge.textContent = blocked ? "🛑 Blocked" : warning ? "⚠ Warning" : "✓ Safe";
+          topR.append(lbl, badge);
+          const desc = document.createElement("div");
+          desc.style.cssText = "font-size:11.5px;color:#cbd5e1;white-space:pre-wrap;";
+          desc.textContent = s.instructions || s.description || "";
+          row.append(topR, desc);
+          card.appendChild(row);
+          skillChecks.push({ cb, skill: s });
+        }
+      }
+
+      const saveBtn = document.createElement("button");
+      saveBtn.className = "bi-btn primary";
+      saveBtn.style.alignSelf = "flex-start";
+      saveBtn.textContent = "💾 Save Approved to Hana's Brain";
+      saveBtn.addEventListener("click", async () => {
+        const approvedMems = memChecks
+          .filter((x) => x.cb.checked && x.inp.value.trim())
+          .map((x) => ({ category: x.category, content: x.inp.value.trim() }));
+        const approvedSkills = skillChecks
+          .filter((x) => x.cb.checked && !x.cb.disabled)
+          .map((x) => x.skill);
+        if (!approvedMems.length && !approvedSkills.length) {
+          statusBar.textContent = "Nothing selected to save.";
+          return;
+        }
+        saveBtn.disabled = true;
+        try {
+          const r = await apiReq("/api/chat-history/commit-brain", "POST", {
+            memories: approvedMems,
+            skills: approvedSkills,
+          });
+          statusBar.textContent = `Saved ${r.saved_memories} memory(ies) & ${r.saved_skills} skill(s) to Hana's Brain ✓`;
+          reviewBox.textContent = "";
+          if (typeof onBrainUpdated === "function") onBrainUpdated();
+        } catch (err) {
+          statusBar.textContent = "Save failed: " + err.message;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+      card.appendChild(saveBtn);
+      reviewBox.appendChild(card);
+    }
+
+    impCard.append(impTitle, impSub, fileIn, previewBox, reviewBox);
+    container.append(expCard, impCard);
   }
 
   function showPane(rail, contentPane) {

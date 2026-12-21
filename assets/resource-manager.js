@@ -11,6 +11,7 @@
   const STYLE_ID = "oa-resource-manager-style";
 
   let active = false;
+  let activeSubTab = "diagnostics"; // "diagnostics" | "modules"
   let lastSnapshot = null;
   let busyModuleId = null;
 
@@ -86,6 +87,27 @@
         font-size: 12.5px;
         color: rgba(244, 241, 251, 0.68);
         margin: 0;
+      }
+      #${PANE_ID} .rm-tabs {
+        display: flex;
+        gap: 8px;
+        border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+        padding-bottom: 10px;
+      }
+      #${PANE_ID} .rm-tab-btn {
+        padding: 7px 14px;
+        border-radius: 9px;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        background: rgba(255, 255, 255, 0.04);
+        color: #cbd5e1;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+      #${PANE_ID} .rm-tab-btn.active {
+        background: rgba(37, 99, 235, 0.28);
+        border-color: rgba(96, 165, 250, 0.65);
+        color: #ffffff;
       }
       #${PANE_ID} .rm-stats {
         display: grid;
@@ -364,23 +386,65 @@
   }
 
   function renderPane(pane, snapshot, statusMsg, isError) {
+    if (typeof window.__oaUnmountHealthDiagnostics === "function") {
+      window.__oaUnmountHealthDiagnostics();
+    }
     pane.textContent = "";
 
     const header = el("div", "rm-header");
     const hText = el("div");
-    hText.appendChild(el("div", "rm-title", "Resource & Module Manager"));
+    hText.appendChild(el("div", "rm-title", "System & Resources"));
     hText.appendChild(
       el(
         "p",
         "rm-sub",
-        "Enable only the features you need, or install/uninstall optional package extras to keep the app lean."
+        "Live GPU & server health diagnostics, recent redacted logs, and optional module extras."
       )
     );
-    const refreshBtn = el("button", "rm-btn", "Refresh");
-    refreshBtn.type = "button";
-    refreshBtn.onclick = () => loadAndRender(pane);
-    header.append(hText, refreshBtn);
+    header.append(hText);
+    if (activeSubTab === "modules") {
+      const refreshBtn = el("button", "rm-btn", "Refresh");
+      refreshBtn.type = "button";
+      refreshBtn.onclick = () => loadAndRender(pane);
+      header.append(refreshBtn);
+    }
     pane.appendChild(header);
+
+    // Sub-tab switcher: Health & Diagnostics | Modules & Extras
+    const tabs = el("div", "rm-tabs");
+    const diagTab = el(
+      "button",
+      "rm-tab-btn" + (activeSubTab === "diagnostics" ? " active" : ""),
+      "🩺 Health & Diagnostics"
+    );
+    diagTab.type = "button";
+    diagTab.onclick = () => {
+      activeSubTab = "diagnostics";
+      renderPane(pane, lastSnapshot, null, false);
+    };
+    const modTab = el(
+      "button",
+      "rm-tab-btn" + (activeSubTab === "modules" ? " active" : ""),
+      "📦 Modules & Extras"
+    );
+    modTab.type = "button";
+    modTab.onclick = () => {
+      activeSubTab = "modules";
+      loadAndRender(pane);
+    };
+    tabs.append(diagTab, modTab);
+    pane.appendChild(tabs);
+
+    if (activeSubTab === "diagnostics") {
+      const host = el("div");
+      pane.appendChild(host);
+      if (typeof window.__oaMountHealthDiagnostics === "function") {
+        window.__oaMountHealthDiagnostics(host);
+      } else {
+        host.appendChild(el("div", "rm-sub", "Health diagnostics module is loading…"));
+      }
+      return;
+    }
 
     if (statusMsg) {
       pane.appendChild(el("div", isError ? "rm-banner err" : "rm-banner", statusMsg));
@@ -390,34 +454,6 @@
       pane.appendChild(el("div", "rm-sub", "Loading module status…"));
       return;
     }
-
-    const res = snapshot.resources || {};
-    const stats = el("div", "rm-stats");
-
-    const s1 = el("div", "rm-stat-card");
-    s1.append(
-      el("div", "rm-stat-label", "Server RAM (RSS)"),
-      el("div", "rm-stat-val", formatMb(res.processRssMb))
-    );
-    stats.appendChild(s1);
-
-    const s2 = el("div", "rm-stat-card");
-    const ramUsed =
-      res.ramTotalMb != null && res.ramAvailableMb != null
-        ? formatMb(res.ramTotalMb - res.ramAvailableMb) + " / " + formatMb(res.ramTotalMb)
-        : "N/A";
-    s2.append(el("div", "rm-stat-label", "System RAM"), el("div", "rm-stat-val", ramUsed));
-    stats.appendChild(s2);
-
-    const s3 = el("div", "rm-stat-card");
-    const vramText =
-      res.vramTotalMb != null
-        ? formatMb(res.vramUsedMb) + " / " + formatMb(res.vramTotalMb)
-        : "CPU / External";
-    s3.append(el("div", "rm-stat-label", "GPU VRAM"), el("div", "rm-stat-val", vramText));
-    stats.appendChild(s3);
-
-    pane.appendChild(stats);
 
     const grid = el("div", "rm-grid");
     for (const mod of snapshot.modules || []) {
@@ -548,12 +584,19 @@
     active = true;
     ensureStyles();
 
-    if (rail) rail.classList.remove("oa-vc-active");
-    if (contentPane) contentPane.classList.remove("oa-vc-active");
-    const vcPane = document.getElementById("oa-vc-content-pane");
-    if (vcPane) vcPane.style.display = "none";
-    const vcBtn = document.getElementById("oa-vc-nav-btn");
-    if (vcBtn) vcBtn.classList.remove("oa-vc-selected");
+    for (const [cls, pid, bid, sel] of [
+      ["oa-vc-active", "oa-vc-content-pane", "oa-vc-nav-btn", "oa-vc-selected"],
+      ["oa-rt-active", "oa-rt-pane", "oa-rt-nav-btn", "oa-rt-selected"],
+      ["oa-bg-active", "oa-bg-pane", "oa-bg-nav-btn", "oa-bg-selected"],
+      ["oa-tp-active", "oa-tp-pane", "oa-tp-nav-btn", "oa-tp-selected"],
+    ]) {
+      if (rail) rail.classList.remove(cls);
+      if (contentPane) contentPane.classList.remove(cls);
+      const p = document.getElementById(pid);
+      if (p) p.style.display = "none";
+      const b = document.getElementById(bid);
+      if (b) b.classList.remove(sel);
+    }
 
     if (rail) rail.classList.add("oa-rm-active");
     if (contentPane) contentPane.classList.add("oa-rm-active");
@@ -569,11 +612,20 @@
     const btn = document.getElementById(NAV_BTN_ID);
     if (btn) btn.classList.add("oa-rm-selected");
 
-    if (pane) loadAndRender(pane);
+    if (pane) {
+      if (activeSubTab === "diagnostics") {
+        renderPane(pane, lastSnapshot, null, false);
+      } else {
+        loadAndRender(pane);
+      }
+    }
   }
 
   function hideResourcePane(rail, contentPane) {
     active = false;
+    if (typeof window.__oaUnmountHealthDiagnostics === "function") {
+      window.__oaUnmountHealthDiagnostics();
+    }
     const pane = document.getElementById(PANE_ID);
     if (pane) pane.style.display = "none";
     const r = rail || document.querySelector('[data-studio-nav="rail"]');
@@ -609,14 +661,23 @@
       );
     }
 
+    // Hide the redundant standalone "About" tab since version + diagnostics now live in System & Resources
+    for (const childBtn of Array.from(rail.querySelectorAll("button"))) {
+      if (childBtn.id) continue;
+      const txt = (childBtn.textContent || "").trim();
+      if (txt.includes("Version & Diagnostics") || txt.startsWith("About")) {
+        childBtn.style.display = "none";
+      }
+    }
+
     if (document.getElementById(NAV_BTN_ID)) return;
 
     const btn = document.createElement("button");
     btn.id = NAV_BTN_ID;
     btn.type = "button";
     const barSpan = el("span", "rm-nav-bar");
-    const titleDiv = el("div", "rm-nav-title", "Resources");
-    const subDiv = el("div", "rm-nav-sub", "Modules & Extras");
+    const titleDiv = el("div", "rm-nav-title", "System & Resources");
+    const subDiv = el("div", "rm-nav-sub", "Diagnostics & Modules");
     btn.append(barSpan, titleDiv, subDiv);
 
     btn.addEventListener("click", (e) => {

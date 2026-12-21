@@ -45,28 +45,30 @@
     const st = document.createElement("style");
     st.id = STYLE_ID;
     st.textContent = `
-      [data-studio-nav="rail"].oa-bi-active > button:not(#${NAV_BTN_ID}) {
-        background: rgba(255,255,255,0.025) !important;
-        border-color: transparent !important;
-        box-shadow: none !important;
-        color: rgba(226,232,240,0.78) !important;
-      }
-      [data-studio-content="pane"].oa-bi-active > :not(#${PANE_ID}) {
-        display: none !important;
-      }
       #${NAV_BTN_ID} {
-        position: relative; width: 100%; text-align: left;
-        padding: 10px 14px 10px 16px; border-radius: 11px;
-        border: 1px solid transparent; background: rgba(255,255,255,0.025);
-        color: rgba(226,232,240,0.78); cursor: pointer; margin-top: 4px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        width: auto;
+        white-space: nowrap;
+        flex-shrink: 0;
+        background: transparent;
+        border: 1px solid transparent;
+        padding: 4px 10px;
+        border-radius: 8px;
+        color: #93c5fd;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
       }
-      #${NAV_BTN_ID}:hover { background: rgba(255,255,255,0.07); }
+      #${NAV_BTN_ID}:hover { background: rgba(59,130,246,0.16); color: #fff; }
       #${NAV_BTN_ID}.oa-bi-selected {
-        background: linear-gradient(135deg, rgba(168,85,247,0.22), rgba(59,130,246,0.16)) !important;
-        border: 1px solid rgba(192,132,252,0.55) !important;
-        color: #f8fafc !important;
+        background: rgba(59,130,246,0.28) !important;
+        border: 1px solid rgba(96,165,250,0.55) !important;
+        color: #ffffff !important;
       }
-      #${PANE_ID} { display: none; flex-direction: column; gap: 13px; color: #e2e8f0; }
+      #${PANE_ID} { display: none; flex-direction: column; gap: 13px; color: #e2e8f0; margin-top: 12px; }
       .bi-card {
         border: 1px solid rgba(148,163,184,0.22); background: rgba(15,23,42,0.72);
         border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
@@ -106,6 +108,27 @@
         display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;
         padding: 6px 8px; border-radius: 8px; background: rgba(30,41,59,0.75); font-size: 11.5px;
       }
+      .bi-modal-backdrop {
+        position: fixed; inset: 0; z-index: 100050;
+        background: rgba(3, 7, 18, 0.72); backdrop-filter: blur(8px);
+        display: flex; align-items: center; justify-content: center; padding: 16px;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+      }
+      .bi-modal-card {
+        width: min(540px, 100%);
+        background: #0f1629;
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        border-radius: 16px; padding: 20px; color: #f1f5f9;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+        display: flex; flex-direction: column; gap: 12px;
+      }
+      .bi-modal-ta {
+        width: 100%; box-sizing: border-box; min-height: 110px; resize: vertical;
+        background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(96, 165, 250, 0.4);
+        border-radius: 10px; padding: 10px 12px; color: #f8fafc;
+        font-size: 13px; line-height: 1.5; font-family: inherit; outline: none;
+      }
+      .bi-modal-ta:focus { border-color: #60a5fa; box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25); }
     `;
     document.head.appendChild(st);
   }
@@ -200,6 +223,95 @@
     }
   } catch (_) {}
 
+  function openEditMemoryModal(mem, onSave) {
+    ensureStyles();
+    const existing = document.getElementById("oa-bi-edit-modal");
+    if (existing) existing.remove();
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "oa-bi-edit-modal";
+    backdrop.className = "bi-modal-backdrop";
+
+    const dlg = document.createElement("div");
+    dlg.className = "bi-modal-card";
+
+    const hdr = document.createElement("div");
+    hdr.className = "bi-row";
+    const titleWrap = document.createElement("div");
+    titleWrap.style.cssText = "display:flex;align-items:center;gap:8px;";
+    const title = document.createElement("div");
+    title.style.cssText = "font-size:15px;font-weight:700;color:#f8fafc;";
+    title.textContent = "Edit Memory";
+    const catBadge = document.createElement("span");
+    catBadge.className = "bi-cat";
+    catBadge.textContent = (mem.pinned ? "📌 " : "") + (mem.category || "fact");
+    titleWrap.append(title, catBadge);
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "bi-btn";
+    closeBtn.textContent = "✕";
+    hdr.append(titleWrap, closeBtn);
+
+    const ta = document.createElement("textarea");
+    ta.className = "bi-modal-ta";
+    ta.value = mem.content || "";
+
+    const errLine = document.createElement("div");
+    errLine.style.cssText = "font-size:12px;color:#fca5a5;min-height:14px;";
+
+    const footer = document.createElement("div");
+    footer.style.cssText = "display:flex;justify-content:flex-end;gap:8px;";
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "bi-btn";
+    cancelBtn.textContent = "Cancel";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "bi-btn primary";
+    saveBtn.textContent = "Save Changes";
+    footer.append(cancelBtn, saveBtn);
+
+    function close() {
+      document.removeEventListener("keydown", onKey);
+      backdrop.remove();
+    }
+
+    async function doSave() {
+      const val = ta.value.trim();
+      if (!val) {
+        errLine.textContent = "Memory text cannot be empty.";
+        return;
+      }
+      saveBtn.disabled = true;
+      errLine.textContent = "";
+      try {
+        await onSave(val);
+        close();
+      } catch (err) {
+        errLine.textContent = "Update failed: " + (err && err.message ? err.message : err);
+        saveBtn.disabled = false;
+      }
+    }
+
+    function onKey(e) {
+      if (e.key === "Escape") close();
+      else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") doSave();
+    }
+
+    closeBtn.addEventListener("click", close);
+    cancelBtn.addEventListener("click", close);
+    saveBtn.addEventListener("click", doSave);
+    backdrop.addEventListener("click", (e) => { if (e.target === backdrop) close(); });
+    document.addEventListener("keydown", onKey);
+
+    dlg.append(hdr, ta, errLine, footer);
+    backdrop.appendChild(dlg);
+    document.body.appendChild(backdrop);
+    ta.focus();
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  }
+
   // ------------------------------------------------ Settings Inspector Panel
   function renderInspectorPane(pane) {
     pane.textContent = "";
@@ -207,6 +319,10 @@
     let selectedCat = "";
     let searchText = "";
     let dupGroups = [];
+    let selectedIds = new Set();
+    let lastClickIdx = -1;
+    let curPage = 1;
+    const PAGE_SIZE = 20;
 
     const top = document.createElement("div");
     top.className = "bi-row";
@@ -223,10 +339,13 @@
     const dupBtn = document.createElement("button");
     dupBtn.className = "bi-btn warn";
     dupBtn.textContent = "✨ Find Duplicates";
+    const consBtn = document.createElement("button");
+    consBtn.className = "bi-btn";
+    consBtn.textContent = "🧹 Consolidate";
     const refBtn = document.createElement("button");
     refBtn.className = "bi-btn";
     refBtn.textContent = "↻ Refresh";
-    acts.append(dupBtn, refBtn);
+    acts.append(dupBtn, consBtn, refBtn);
     top.append(hdr, acts);
 
     const statusBar = document.createElement("div");
@@ -271,27 +390,110 @@
         listBox.appendChild(empty);
         return;
       }
-      for (const m of filtered) {
+
+      // Bulk toolbar for Inspector list
+      const bulkBar = document.createElement("div");
+      bulkBar.className = "bi-row";
+      bulkBar.style.cssText = "padding:8px 12px;border-radius:10px;background:rgba(15,23,42,0.82);border:1px solid rgba(96,165,250,0.28);font-size:12px;";
+      const leftGrp = document.createElement("label");
+      leftGrp.style.cssText = "display:flex;align-items:center;gap:7px;font-weight:600;cursor:pointer;";
+      const allCb = document.createElement("input");
+      allCb.type = "checkbox";
+      allCb.style.cssText = "width:15px;height:15px;accent-color:#3b82f6;cursor:pointer;";
+      allCb.checked = filtered.length > 0 && filtered.every((m) => selectedIds.has(m.memory_id));
+      allCb.addEventListener("change", () => {
+        if (allCb.checked) filtered.forEach((m) => selectedIds.add(m.memory_id));
+        else filtered.forEach((m) => selectedIds.delete(m.memory_id));
+        drawList();
+      });
+      leftGrp.append(allCb, `Select All (${selectedIds.size} selected)`);
+
+      const rightGrp = document.createElement("div");
+      rightGrp.style.cssText = "display:flex;gap:6px;flex-wrap:wrap;";
+      for (const [act, lbl, cls] of [["pin", "📌 Pin", "bi-btn"], ["unpin", "Unpin", "bi-btn"], ["delete", "🗑 Delete Selected", "bi-btn danger"]]) {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = cls;
+        b.disabled = selectedIds.size === 0;
+        b.style.opacity = selectedIds.size === 0 ? "0.45" : "1";
+        b.textContent = lbl;
+        b.addEventListener("click", async () => {
+          const ids = Array.from(selectedIds);
+          if (!ids.length) return;
+          b.disabled = true;
+          try {
+            const r = await apiReq("/api/brain/memories/bulk", "POST", { action: act, memory_ids: ids });
+            selectedIds.clear();
+            statusBar.textContent = `Updated ${r.affected || 0} memory(ies) ✓`;
+            await loadAll();
+          } catch (err) {
+            statusBar.textContent = "Bulk action failed: " + err.message;
+            b.disabled = false;
+          }
+        });
+        rightGrp.appendChild(b);
+      }
+      bulkBar.append(leftGrp, rightGrp);
+      listBox.appendChild(bulkBar);
+
+      const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+      if (curPage > totalPages) curPage = totalPages;
+      if (curPage < 1) curPage = 1;
+      const startIdx = (curPage - 1) * PAGE_SIZE;
+      const pageItems = filtered.slice(startIdx, startIdx + PAGE_SIZE);
+
+      pageItems.forEach((m, relIdx) => {
+        const idx = startIdx + relIdx;
+        const isSel = selectedIds.has(m.memory_id);
         const card = document.createElement("div");
         card.className = "bi-card";
+        if (isSel) {
+          card.style.borderColor = "rgba(96,165,250,0.75)";
+          card.style.background = "rgba(37,99,235,0.14)";
+        }
         const row = document.createElement("div");
         row.className = "bi-row";
+        const leftBadgeWrap = document.createElement("label");
+        leftBadgeWrap.style.cssText = "display:flex;align-items:center;gap:8px;cursor:pointer;";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.checked = isSel;
+        cb.style.cssText = "width:15px;height:15px;accent-color:#3b82f6;cursor:pointer;";
+        cb.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const willSelect = cb.checked;
+          if (e.shiftKey && lastClickIdx >= 0 && lastClickIdx < filtered.length) {
+            const lo = Math.min(lastClickIdx, idx);
+            const hi = Math.max(lastClickIdx, idx);
+            for (let i = lo; i <= hi; i++) {
+              const idAt = filtered[i] && filtered[i].memory_id;
+              if (idAt) {
+                if (willSelect) selectedIds.add(idAt);
+                else selectedIds.delete(idAt);
+              }
+            }
+          } else {
+            if (willSelect) selectedIds.add(m.memory_id);
+            else selectedIds.delete(m.memory_id);
+          }
+          lastClickIdx = idx;
+          drawList();
+        });
         const badge = document.createElement("span");
         badge.className = "bi-cat";
         badge.textContent = (m.pinned ? "📌 " : "") + (m.category || "fact");
+        leftBadgeWrap.append(cb, badge);
         const btns = document.createElement("div");
         btns.style.cssText = "display:flex;gap:5px;";
         const editBtn = document.createElement("button");
         editBtn.className = "bi-btn";
         editBtn.textContent = "✏ Edit";
-        editBtn.addEventListener("click", async () => {
-          const next = window.prompt("Edit memory:", m.content || "");
-          if (next === null || !next.trim()) return;
-          try {
-            await apiReq(`/api/brain/memories/${encodeURIComponent(m.memory_id)}`, "PATCH", { content: next.trim() });
+        editBtn.addEventListener("click", () => {
+          openEditMemoryModal(m, async (nextText) => {
+            await apiReq(`/api/brain/memories/${encodeURIComponent(m.memory_id)}`, "PATCH", { content: nextText });
             statusBar.textContent = "Memory updated ✓";
             loadAll();
-          } catch (err) { statusBar.textContent = "Update failed: " + err.message; }
+          });
         });
         const delBtn = document.createElement("button");
         delBtn.className = "bi-btn danger";
@@ -299,17 +501,49 @@
         delBtn.addEventListener("click", async () => {
           try {
             await apiReq(`/api/brain/memories/${encodeURIComponent(m.memory_id)}`, "DELETE");
+            selectedIds.delete(m.memory_id);
             statusBar.textContent = "Memory forgotten.";
             loadAll();
           } catch (err) { statusBar.textContent = "Delete failed: " + err.message; }
         });
         btns.append(editBtn, delBtn);
-        row.append(badge, btns);
+        row.append(leftBadgeWrap, btns);
         const body = document.createElement("div");
         body.style.cssText = "font-size:13px;line-height:1.45;color:#f1f5f9;";
         body.textContent = m.content || "";
         card.append(row, body);
         listBox.appendChild(card);
+      });
+
+      if (filtered.length > PAGE_SIZE) {
+        const pager = document.createElement("div");
+        pager.className = "bi-row";
+        pager.style.cssText = "padding:8px 12px;border-radius:10px;background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.22);font-size:12px;";
+        const info = document.createElement("span");
+        info.style.color = "#94a3b8";
+        info.textContent = `Showing ${startIdx + 1}–${Math.min(filtered.length, startIdx + PAGE_SIZE)} of ${filtered.length} (Page ${curPage}/${totalPages})`;
+        const nav = document.createElement("div");
+        nav.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;";
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button"; prevBtn.className = "bi-btn"; prevBtn.textContent = "← Prev";
+        prevBtn.disabled = curPage <= 1; prevBtn.style.opacity = curPage <= 1 ? "0.4" : "1";
+        prevBtn.addEventListener("click", () => { curPage = Math.max(1, curPage - 1); drawList(); });
+        nav.appendChild(prevBtn);
+        for (let p = 1; p <= totalPages; p++) {
+          const pb = document.createElement("button");
+          pb.type = "button";
+          pb.className = p === curPage ? "bi-btn primary" : "bi-btn";
+          pb.textContent = String(p);
+          pb.addEventListener("click", () => { curPage = p; drawList(); });
+          nav.appendChild(pb);
+        }
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button"; nextBtn.className = "bi-btn"; nextBtn.textContent = "Next →";
+        nextBtn.disabled = curPage >= totalPages; nextBtn.style.opacity = curPage >= totalPages ? "0.4" : "1";
+        nextBtn.addEventListener("click", () => { curPage = Math.min(totalPages, curPage + 1); drawList(); });
+        nav.appendChild(nextBtn);
+        pager.append(info, nav);
+        listBox.appendChild(pager);
       }
     }
 
@@ -367,6 +601,19 @@
 
     searchIn.addEventListener("input", () => { searchText = searchIn.value; drawList(); });
     refBtn.addEventListener("click", loadAll);
+    consBtn.addEventListener("click", async () => {
+      consBtn.disabled = true;
+      statusBar.textContent = "Consolidating duplicates & superseding stale conflicts…";
+      try {
+        const res = await apiReq("/api/brain/consolidate", "POST", {});
+        statusBar.textContent = `Consolidated ✓ Merged ${res.merged_duplicates || 0} duplicate(s), superseded ${res.superseded_conflicts || 0} conflict(s) (${res.remaining || 0} memories kept).`;
+        await loadAll();
+      } catch (err) {
+        statusBar.textContent = "Consolidate failed: " + err.message;
+      } finally {
+        consBtn.disabled = false;
+      }
+    });
     dupBtn.addEventListener("click", async () => {
       statusBar.textContent = "Scanning for duplicate or overlapping memories…";
       try {
@@ -697,28 +944,28 @@
     container.append(expCard, impCard);
   }
 
-  function showPane(rail, contentPane) {
+  function showPane(tabBar, brainRoot) {
     active = true;
     ensureStyles();
-    for (const [cls, pid, bid, sel] of [
-      ["oa-rm-active", "oa-rm-pane", "oa-rm-nav-btn", "oa-rm-selected"],
-      ["oa-vc-active", "oa-vc-pane", "oa-vc-nav-btn", "oa-vc-selected"],
-      ["oa-rt-active", "oa-rt-pane", "oa-rt-nav-btn", "oa-rt-selected"],
-    ]) {
-      rail.classList.remove(cls);
-      contentPane.classList.remove(cls);
-      const p = document.getElementById(pid);
-      if (p) p.style.display = "none";
-      const b = document.getElementById(bid);
-      if (b) b.classList.remove(sel);
+    // Hide the sibling content nodes below the Brain & Memory tab bar
+    let pastBar = false;
+    for (const child of Array.from(brainRoot.children)) {
+      if (child === tabBar || child.contains(tabBar)) {
+        pastBar = true;
+        continue;
+      }
+      if (pastBar && child.id !== PANE_ID) {
+        if (child.dataset.oaBiPrevDisplay === undefined) {
+          child.dataset.oaBiPrevDisplay = child.style.display || "";
+        }
+        child.style.display = "none";
+      }
     }
-    rail.classList.add("oa-bi-active");
-    contentPane.classList.add("oa-bi-active");
     let pane = document.getElementById(PANE_ID);
     if (!pane) {
       pane = document.createElement("div");
       pane.id = PANE_ID;
-      contentPane.appendChild(pane);
+      brainRoot.appendChild(pane);
     }
     pane.style.display = "flex";
     const btn = document.getElementById(NAV_BTN_ID);
@@ -726,47 +973,80 @@
     renderInspectorPane(pane);
   }
 
-  function hidePane(rail, contentPane) {
+  function hidePane(brainRoot) {
     if (!active) return;
     active = false;
     const pane = document.getElementById(PANE_ID);
     if (pane) pane.style.display = "none";
-    if (rail) rail.classList.remove("oa-bi-active");
-    if (contentPane) contentPane.classList.remove("oa-bi-active");
+    if (brainRoot) {
+      for (const child of Array.from(brainRoot.children)) {
+        if (child.dataset && child.dataset.oaBiPrevDisplay !== undefined) {
+          child.style.display = child.dataset.oaBiPrevDisplay;
+          delete child.dataset.oaBiPrevDisplay;
+        }
+      }
+    }
     const btn = document.getElementById(NAV_BTN_ID);
     if (btn) btn.classList.remove("oa-bi-selected");
   }
 
   function injectNav() {
-    const rail = document.querySelector('[data-studio-nav="rail"]');
-    const contentPane = document.querySelector('[data-studio-content="pane"]');
-    if (!rail || !contentPane) { active = false; return; }
-    ensureStyles();
-    if (!rail.dataset.biRailWired) {
-      rail.dataset.biRailWired = "1";
-      rail.addEventListener("click", (e) => {
-        const targetBtn = e.target && e.target.closest ? e.target.closest("button, [role='tab']") : null;
-        if (targetBtn && targetBtn.id !== NAV_BTN_ID) hidePane(rail, contentPane);
-      }, true);
+    // Find the Brain & Memory sub-tab bar (the container holding "RAG & Learning")
+    const candidates = document.querySelectorAll("button, [role='tab']");
+    let ragTabBtn = null;
+    for (const el of candidates) {
+      if (el.id === NAV_BTN_ID) continue;
+      const txt = (el.textContent || "").trim();
+      if (txt.indexOf("RAG & Learning") !== -1 && txt.length < 40) {
+        ragTabBtn = el;
+        break;
+      }
     }
+    if (!ragTabBtn) {
+      active = false;
+      return;
+    }
+
+    const tabBar = ragTabBtn.parentElement;
+    const headerRow = tabBar ? tabBar.parentElement : null;
+    const brainRoot = headerRow ? headerRow.parentElement : null;
+    if (!tabBar || !headerRow || !brainRoot) return;
+    ensureStyles();
+
+    if (!tabBar.dataset.biTabWired) {
+      tabBar.dataset.biTabWired = "1";
+      tabBar.addEventListener(
+        "click",
+        (e) => {
+          const clicked = e.target && e.target.closest ? e.target.closest("button, [role='tab']") : null;
+          if (clicked && clicked.id !== NAV_BTN_ID) {
+            hidePane(brainRoot);
+          }
+        },
+        true
+      );
+    }
+
     if (document.getElementById(NAV_BTN_ID)) return;
 
     const btn = document.createElement("button");
     btn.id = NAV_BTN_ID;
     btn.type = "button";
-    const t = document.createElement("div");
-    t.style.cssText = "font-size:13px;font-weight:600;line-height:1.25;";
-    t.textContent = "Brain Inspector";
-    const s = document.createElement("div");
-    s.style.cssText = "font-size:11px;color:rgba(148,163,184,0.65);margin-top:2px;line-height:1.2;";
-    s.textContent = "Categories & Duplicates";
-    btn.append(t, s);
+    btn.textContent = "🔍 Inspector";
+    btn.title = "Inspect memories by category, merge duplicates, consolidate conflicts, and backup/import chats";
+    // Ensure sibling tab buttons stay on one clean horizontal line
+    for (const sib of Array.from(tabBar.children)) {
+      if (sib.style) {
+        sib.style.whiteSpace = "nowrap";
+        sib.style.flexShrink = "0";
+      }
+    }
     btn.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      showPane(rail, contentPane);
+      showPane(headerRow, brainRoot);
     });
-    rail.appendChild(btn);
+    tabBar.appendChild(btn);
   }
 
   const obs = new MutationObserver(() => injectNav());

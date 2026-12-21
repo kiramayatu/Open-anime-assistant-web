@@ -5349,6 +5349,73 @@ function BrainStudio(){
   const [distillName,setDistillName]=reactExports.useState("notes.md");
   const [candidates,setCandidates]=reactExports.useState([]);
   const [reindexing,setReindexing]=reactExports.useState(false);
+  const [selectedMemIds,setSelectedMemIds]=reactExports.useState([]);
+  const [selectedSkillIds,setSelectedSkillIds]=reactExports.useState([]);
+  const [bulkBusy,setBulkBusy]=reactExports.useState(false);
+  const [memPage,setMemPage]=reactExports.useState(1);
+  const [skillPage,setSkillPage]=reactExports.useState(1);
+  const PAGE_SIZE=20;
+  const lastMemClickRef=reactExports.useRef(-1);
+  const lastSkillClickRef=reactExports.useRef(-1);
+
+  reactExports.useEffect(()=>{setMemPage(1);},[searchQ,sortBy]);
+  reactExports.useEffect(()=>{
+    const valid=new Set(memories.map(m=>m.memory_id));
+    setSelectedMemIds(prev=>prev.filter(id=>valid.has(id)));
+  },[memories]);
+  reactExports.useEffect(()=>{
+    const valid=new Set(skills.map(s=>s.skill_id));
+    setSelectedSkillIds(prev=>prev.filter(id=>valid.has(id)));
+  },[skills]);
+  const memTotalPages=Math.max(1,Math.ceil(memories.length/PAGE_SIZE));
+  const safeMemPage=Math.min(memPage,memTotalPages);
+  const memStart=(safeMemPage-1)*PAGE_SIZE;
+  const pagedMemories=memories.slice(memStart,memStart+PAGE_SIZE);
+
+  const skillTotalPages=Math.max(1,Math.ceil(skills.length/PAGE_SIZE));
+  const safeSkillPage=Math.min(skillPage,skillTotalPages);
+  const skillStart=(safeSkillPage-1)*PAGE_SIZE;
+  const pagedSkills=skills.slice(skillStart,skillStart+PAGE_SIZE);
+
+  const renderPager=(curPage,totalPages,totalItems,startIdx,onChange)=>{
+    if(totalItems<=PAGE_SIZE)return null;
+    const endIdx=Math.min(totalItems,startIdx+PAGE_SIZE);
+    const pages=[];
+    for(let p=1;p<=totalPages;p++){
+      if(totalPages<=7||p===1||p===totalPages||Math.abs(p-curPage)<=1){
+        pages.push(p);
+      }else if(pages[pages.length-1]!=="..."){
+        pages.push("...");
+      }
+    }
+    return jsxRuntimeExports.jsxs(Flex,{
+      justify:"space-between",align:"center",wrap:"wrap",gap:"2",
+      px:"3",py:"2",mt:"1",borderRadius:"lg",bg:"rgba(15,23,42,0.72)",border:"1px solid rgba(148,163,184,0.22)",
+      children:[
+        jsxRuntimeExports.jsx(Text,{fontSize:"xs",color:"whiteAlpha.700",children:`Showing ${startIdx+1}–${endIdx} of ${totalItems} (Page ${curPage}/${totalPages})`}),
+        jsxRuntimeExports.jsxs(HStack,{gap:"1",wrap:"wrap",children:[
+          jsxRuntimeExports.jsx("button",{
+            type:"button",disabled:curPage<=1,onClick:()=>onChange(Math.max(1,curPage-1)),
+            style:{padding:"4px 9px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.28)",cursor:curPage>1?"pointer":"not-allowed",opacity:curPage>1?1:0.4},
+            children:"← Prev"
+          }),
+          ...pages.map((p,i)=>p==="..."
+            ?jsxRuntimeExports.jsx("span",{key:`e${i}`,style:{padding:"0 4px",fontSize:"11.5px",color:"#94a3b8"},children:"…"})
+            :jsxRuntimeExports.jsx("button",{
+              key:p,type:"button",onClick:()=>onChange(p),
+              style:{padding:"4px 9px",borderRadius:"7px",fontSize:"11.5px",fontWeight:700,background:p===curPage?"#2563eb":"rgba(30,41,59,0.85)",color:p===curPage?"#fff":"#cbd5e1",border:p===curPage?"1px solid #60a5fa":"1px solid rgba(148,163,184,0.25)",cursor:"pointer"},
+              children:String(p)
+            })
+          ),
+          jsxRuntimeExports.jsx("button",{
+            type:"button",disabled:curPage>=totalPages,onClick:()=>onChange(Math.min(totalPages,curPage+1)),
+            style:{padding:"4px 9px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.28)",cursor:curPage<totalPages?"pointer":"not-allowed",opacity:curPage<totalPages?1:0.4},
+            children:"Next →"
+          })
+        ]})
+      ]
+    });
+  };
 
   const authHeaders=()=>({Authorization:`Bearer ${getAssistantApiKey()}`});
   const inputStyle={width:"100%",background:"rgba(255,255,255,0.07)",color:"#ffffff",border:"1px solid rgba(255,255,255,0.2)",borderRadius:"6px",padding:"6px 10px",fontSize:"12px",outline:"none"};
@@ -5450,8 +5517,12 @@ function BrainStudio(){
   };
 
   const toggleBrainSkill=async sk=>{
+    if(sk.trigger_mode==="pending_review"){
+      toaster.create({title:"Approve this skill first before toggling it on",type:"info",duration:2200});
+      return;
+    }
     const nextOn=!sk.enabled;
-    const body=nextOn&&sk.trigger_mode==="pending_review"?{enabled:true,trigger_mode:"auto_trigger"}:{enabled:nextOn};
+    const body={enabled:nextOn};
     setSkills(prev=>prev.map(x=>x.skill_id===sk.skill_id?{...x,...body}:x));
     const r=await fetch(`${baseUrl}/api/skills/${encodeURIComponent(sk.skill_id)}`,{
       method:"PATCH",headers:{"Content-Type":"application/json",...authHeaders()},
@@ -5459,6 +5530,81 @@ function BrainStudio(){
     });
     if(!r.ok)toaster.create({title:"Failed to toggle skill",type:"error",duration:2200});
     loadAll();
+  };
+
+  const toggleSelectMemory=(memId,idx,shiftKey)=>{
+    setSelectedMemIds(prev=>{
+      const set=new Set(prev);
+      const willSelect=!set.has(memId);
+      if(shiftKey&&lastMemClickRef.current>=0&&lastMemClickRef.current<memories.length){
+        const lo=Math.min(lastMemClickRef.current,idx);
+        const hi=Math.max(lastMemClickRef.current,idx);
+        for(let i=lo;i<=hi;i++){
+          const id=memories[i]&&memories[i].memory_id;
+          if(id){if(willSelect)set.add(id);else set.delete(id);}
+        }
+      }else{
+        if(willSelect)set.add(memId);else set.delete(memId);
+      }
+      lastMemClickRef.current=idx;
+      return Array.from(set);
+    });
+  };
+
+  const runBulkMemories=async action=>{
+    if(!selectedMemIds.length||bulkBusy)return;
+    setBulkBusy(true);
+    try{
+      const r=await fetch(`${baseUrl}/api/brain/memories/bulk`,{
+        method:"POST",headers:{"Content-Type":"application/json",...authHeaders()},
+        body:JSON.stringify({action,memory_ids:selectedMemIds})
+      });
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.detail||`HTTP ${r.status}`);
+      toaster.create({title:`${action==="delete"?"Deleted":action==="pin"?"Pinned":"Unpinned"} ${d.affected||0} memory(ies)`,type:"success",duration:2200});
+      setSelectedMemIds([]);
+      loadAll();
+    }catch(e){
+      toaster.create({title:e.message||"Bulk memory action failed",type:"error",duration:2500});
+    }finally{setBulkBusy(false)}
+  };
+
+  const toggleSelectSkill=(skillId,idx,shiftKey)=>{
+    setSelectedSkillIds(prev=>{
+      const set=new Set(prev);
+      const willSelect=!set.has(skillId);
+      if(shiftKey&&lastSkillClickRef.current>=0&&lastSkillClickRef.current<skills.length){
+        const lo=Math.min(lastSkillClickRef.current,idx);
+        const hi=Math.max(lastSkillClickRef.current,idx);
+        for(let i=lo;i<=hi;i++){
+          const id=skills[i]&&skills[i].skill_id;
+          if(id){if(willSelect)set.add(id);else set.delete(id);}
+        }
+      }else{
+        if(willSelect)set.add(skillId);else set.delete(skillId);
+      }
+      lastSkillClickRef.current=idx;
+      return Array.from(set);
+    });
+  };
+
+  const runBulkSkills=async action=>{
+    if(!selectedSkillIds.length||bulkBusy)return;
+    setBulkBusy(true);
+    try{
+      const r=await fetch(`${baseUrl}/api/brain/skills/bulk`,{
+        method:"POST",headers:{"Content-Type":"application/json",...authHeaders()},
+        body:JSON.stringify({action,skill_ids:selectedSkillIds})
+      });
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.detail||`HTTP ${r.status}`);
+      const blockedMsg=Array.isArray(d.blocked)&&d.blocked.length?` (blocked unsafe: ${d.blocked.join(", ")})`:"";
+      toaster.create({title:`Updated ${d.affected||0} skill(s)${blockedMsg}`,type:"success",duration:2500});
+      setSelectedSkillIds([]);
+      loadAll();
+    }catch(e){
+      toaster.create({title:e.message||"Bulk skill action failed",type:"error",duration:2500});
+    }finally{setBulkBusy(false)}
   };
 
   const deleteBrainSkill=async sk=>{
@@ -5549,15 +5695,72 @@ function BrainStudio(){
         jsxRuntimeExports.jsx(Button,{size:"xs",variant:"outline",color:"blue.200",borderColor:"blue.400",onClick:tidyMemories,children:"✨ Tidy"}),
         jsxRuntimeExports.jsx(Button,{size:"xs",colorPalette:settings.memories_enabled?"green":"gray",variant:settings.memories_enabled?"solid":"outline",onClick:()=>updateSetting({memories_enabled:!settings.memories_enabled}),children:settings.memories_enabled?"Enabled":"Paused"})
       ]}),
+      memories.length>0&&jsxRuntimeExports.jsxs(Flex,{
+        justify:"space-between",align:"center",wrap:"wrap",gap:"2",
+        px:"3",py:"2",borderRadius:"lg",bg:"rgba(15,23,42,0.78)",border:"1px solid rgba(96,165,250,0.28)",
+        children:[
+          jsxRuntimeExports.jsxs(HStack,{gap:"2.5",wrap:"wrap",children:[
+            jsxRuntimeExports.jsxs("label",{style:{display:"flex",alignItems:"center",gap:"7px",fontSize:"12px",fontWeight:600,cursor:"pointer"},children:[
+              jsxRuntimeExports.jsx("input",{
+                type:"checkbox",
+                style:{width:"15px",height:"15px",accentColor:"#3b82f6",cursor:"pointer"},
+                checked:memories.length>0&&memories.every(m=>selectedMemIds.includes(m.memory_id)),
+                onChange:e=>setSelectedMemIds(e.target.checked?memories.map(m=>m.memory_id):[])
+              }),
+              `Select All (${selectedMemIds.length} selected)`
+            ]}),
+            memories.some(m=>String(m.content||"").includes("[Proactive Screen Glance"))&&jsxRuntimeExports.jsx("button",{
+              type:"button",
+              onClick:()=>setSelectedMemIds(memories.filter(m=>String(m.content||"").includes("[Proactive Screen Glance")).map(m=>m.memory_id)),
+              style:{padding:"3px 9px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:"pointer"},
+              children:"Select Screen Glances"
+            }),
+            selectedMemIds.length>0&&jsxRuntimeExports.jsx("button",{
+              type:"button",
+              onClick:()=>setSelectedMemIds([]),
+              style:{padding:"3px 8px",borderRadius:"7px",fontSize:"11px",background:"transparent",color:"#94a3b8",border:"none",cursor:"pointer"},
+              children:"Clear"
+            })
+          ]}),
+          jsxRuntimeExports.jsxs(HStack,{gap:"1.5",wrap:"wrap",children:[
+            jsxRuntimeExports.jsx("button",{
+              type:"button",disabled:!selectedMemIds.length||bulkBusy,onClick:()=>runBulkMemories("pin"),
+              style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:selectedMemIds.length?"pointer":"default",opacity:selectedMemIds.length?1:0.42},
+              children:"📌 Pin"
+            }),
+            jsxRuntimeExports.jsx("button",{
+              type:"button",disabled:!selectedMemIds.length||bulkBusy,onClick:()=>runBulkMemories("unpin"),
+              style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:selectedMemIds.length?"pointer":"default",opacity:selectedMemIds.length?1:0.42},
+              children:"Unpin"
+            }),
+            jsxRuntimeExports.jsx("button",{
+              type:"button",disabled:!selectedMemIds.length||bulkBusy,onClick:()=>runBulkMemories("delete"),
+              style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(239,68,68,0.16)",color:"#fca5a5",border:"1px solid rgba(248,113,113,0.5)",cursor:selectedMemIds.length?"pointer":"default",opacity:selectedMemIds.length?1:0.42},
+              children:"🗑 Delete Selected"
+            })
+          ]})
+        ]
+      }),
       loading?jsxRuntimeExports.jsx(Flex,{justify:"center",py:"6",children:jsxRuntimeExports.jsx(Spinner,{size:"sm"})})
       :memories.length===0?jsxRuntimeExports.jsx(Box,{p:"5",borderRadius:"xl",bg:"rgba(255,255,255,0.03)",border:"1px dashed rgba(255,255,255,0.18)",textAlign:"center",children:
         jsxRuntimeExports.jsx(Text,{fontSize:"xs",color:"whiteAlpha.600",children:"No memories yet. Chat naturally, say 'remember that...', or add one in ⊕ Add / Distill."})
       })
-      :jsxRuntimeExports.jsx(VStack,{align:"stretch",gap:"2",children:memories.map(m=>jsxRuntimeExports.jsxs(Flex,{
-        key:m.memory_id,p:"3",borderRadius:"lg",bg:"rgba(255,255,255,0.04)",
-        border:"1px solid",borderColor:m.pinned?"rgba(246,224,94,0.45)":"whiteAlpha.150",
-        justify:"space-between",align:"center",gap:"2",
+      :jsxRuntimeExports.jsx(VStack,{align:"stretch",gap:"2",children:pagedMemories.map((m,relIdx)=>{
+        const mIdx=memStart+relIdx;
+        const isSel=selectedMemIds.includes(m.memory_id);
+        return jsxRuntimeExports.jsxs(Flex,{
+        key:m.memory_id,p:"3",borderRadius:"lg",
+        bg:isSel?"rgba(37,99,235,0.14)":"rgba(255,255,255,0.04)",
+        border:"1px solid",borderColor:isSel?"rgba(96,165,250,0.75)":(m.pinned?"rgba(246,224,94,0.45)":"whiteAlpha.150"),
+        justify:"space-between",align:"center",gap:"2.5",
         children:[
+          jsxRuntimeExports.jsx("input",{
+            type:"checkbox",
+            checked:isSel,
+            onChange:()=>{},
+            onClick:e=>{e.stopPropagation();toggleSelectMemory(m.memory_id,mIdx,e.shiftKey);},
+            style:{width:"15px",height:"15px",accentColor:"#3b82f6",cursor:"pointer",flexShrink:0}
+          }),
           jsxRuntimeExports.jsxs(Box,{flex:1,minW:0,children:[
             jsxRuntimeExports.jsxs(HStack,{gap:"1.5",mb:"1",children:[
               jsxRuntimeExports.jsx(Box,{px:"1.5",py:"0.5",borderRadius:"full",bg:"rgba(99,179,237,0.18)",color:"blue.200",fontSize:"2xs",children:m.category}),
@@ -5571,7 +5774,8 @@ function BrainStudio(){
             jsxRuntimeExports.jsx(Button,{size:"2xs",variant:"ghost",color:"red.300",onClick:()=>deleteMem(m),children:"✕"})
           ]})
         ]
-      }))}),
+      });})}),
+      renderPager(safeMemPage,memTotalPages,memories.length,memStart,setMemPage),
       observations.length>0&&jsxRuntimeExports.jsxs(Box,{p:"3",borderRadius:"lg",bg:"rgba(255,255,255,0.03)",border:"1px solid rgba(255,255,255,0.1)",children:[
         jsxRuntimeExports.jsx(Text,{fontSize:"2xs",fontWeight:"700",color:"blue.200",mb:"1.5",children:"Observed Habit Signals (promote at 3×):"}),
         jsxRuntimeExports.jsx(Flex,{gap:"1.5",wrap:"wrap",children:observations.slice(0,10).map(o=>jsxRuntimeExports.jsx(Box,{
@@ -5587,24 +5791,98 @@ function BrainStudio(){
         jsxRuntimeExports.jsx(Text,{fontSize:"xs",color:"whiteAlpha.700",children:"Reusable step-by-step instructions & workflows (duplicates auto-merged)."}),
         jsxRuntimeExports.jsx(Button,{size:"xs",variant:"outline",color:"blue.200",borderColor:"blue.400",onClick:tidySkills,children:"✨ Tidy Skills"})
       ]}),
+      skills.length>0&&jsxRuntimeExports.jsxs(Flex,{
+        justify:"space-between",align:"center",wrap:"wrap",gap:"2",
+        px:"3",py:"2",borderRadius:"lg",bg:"rgba(15,23,42,0.78)",border:"1px solid rgba(96,165,250,0.28)",
+        children:[
+          jsxRuntimeExports.jsxs(HStack,{gap:"2.5",wrap:"wrap",children:[
+            jsxRuntimeExports.jsxs("label",{style:{display:"flex",alignItems:"center",gap:"7px",fontSize:"12px",fontWeight:600,cursor:"pointer"},children:[
+              jsxRuntimeExports.jsx("input",{
+                type:"checkbox",
+                style:{width:"15px",height:"15px",accentColor:"#3b82f6",cursor:"pointer"},
+                checked:skills.length>0&&skills.every(s=>selectedSkillIds.includes(s.skill_id)),
+                onChange:e=>setSelectedSkillIds(e.target.checked?skills.map(s=>s.skill_id):[])
+              }),
+              `Select All (${selectedSkillIds.length} selected)`
+            ]}),
+            skills.some(s=>s.trigger_mode==="pending_review")&&jsxRuntimeExports.jsx("button",{
+              type:"button",
+              onClick:()=>setSelectedSkillIds(skills.filter(s=>s.trigger_mode==="pending_review").map(s=>s.skill_id)),
+              style:{padding:"3px 9px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:"pointer"},
+              children:"Select Pending"
+            }),
+            selectedSkillIds.length>0&&jsxRuntimeExports.jsx("button",{
+              type:"button",
+              onClick:()=>setSelectedSkillIds([]),
+              style:{padding:"3px 8px",borderRadius:"7px",fontSize:"11px",background:"transparent",color:"#94a3b8",border:"none",cursor:"pointer"},
+              children:"Clear"
+            })
+          ]}),
+          (()=>{
+            const selObjs=skills.filter(s=>selectedSkillIds.includes(s.skill_id));
+            const canApprove=selObjs.length>0&&selObjs.every(s=>s.trigger_mode==="pending_review");
+            const canEnable=selObjs.length>0&&selObjs.every(s=>s.trigger_mode!=="pending_review")&&selObjs.some(s=>!s.enabled);
+            const canDisable=selObjs.length>0&&selObjs.some(s=>s.enabled);
+            const canDelete=selObjs.length>0;
+            return jsxRuntimeExports.jsxs(HStack,{gap:"1.5",wrap:"wrap",children:[
+              jsxRuntimeExports.jsx("button",{
+                type:"button",disabled:!canApprove||bulkBusy,onClick:()=>runBulkSkills("approve"),
+                title:selObjs.length&&!canApprove?"Only unapproved (pending_review) skills can be approved — deselect already-approved skills":"Approve selected pending skills",
+                style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(234,179,8,0.2)",color:"#fde047",border:"1px solid rgba(250,204,21,0.55)",cursor:canApprove&&!bulkBusy?"pointer":"not-allowed",opacity:canApprove&&!bulkBusy?1:0.35},
+                children:"✓ Approve"
+              }),
+              jsxRuntimeExports.jsx("button",{
+                type:"button",disabled:!canEnable||bulkBusy,onClick:()=>runBulkSkills("enable"),
+                title:selObjs.some(s=>s.trigger_mode==="pending_review")?"Approve pending skills first before enabling":"Enable selected skills",
+                style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:canEnable&&!bulkBusy?"pointer":"not-allowed",opacity:canEnable&&!bulkBusy?1:0.35},
+                children:"Enable"
+              }),
+              jsxRuntimeExports.jsx("button",{
+                type:"button",disabled:!canDisable||bulkBusy,onClick:()=>runBulkSkills("disable"),
+                title:"Disable selected skills",
+                style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(30,41,59,0.9)",color:"#e2e8f0",border:"1px solid rgba(148,163,184,0.3)",cursor:canDisable&&!bulkBusy?"pointer":"not-allowed",opacity:canDisable&&!bulkBusy?1:0.35},
+                children:"Disable"
+              }),
+              jsxRuntimeExports.jsx("button",{
+                type:"button",disabled:!canDelete||bulkBusy,onClick:()=>runBulkSkills("delete"),
+                title:"Delete selected skills",
+                style:{padding:"4px 10px",borderRadius:"7px",fontSize:"11.5px",fontWeight:600,background:"rgba(239,68,68,0.16)",color:"#fca5a5",border:"1px solid rgba(248,113,113,0.5)",cursor:canDelete&&!bulkBusy?"pointer":"not-allowed",opacity:canDelete&&!bulkBusy?1:0.35},
+                children:"🗑 Delete"
+              })
+            ]});
+          })()
+        ]
+      }),
       skills.length===0?jsxRuntimeExports.jsx(Text,{fontSize:"xs",color:"whiteAlpha.500",textAlign:"center",py:"6",children:"No skills yet. Distill one from a doc or create one in ⊕ Add / Distill."})
-      :skills.map(sk=>jsxRuntimeExports.jsxs(Box,{
-        key:sk.skill_id,p:"3",borderRadius:"lg",bg:"rgba(255,255,255,0.04)",
-        border:"1px solid",borderColor:sk.trigger_mode==="pending_review"?"rgba(246,173,85,0.5)":"whiteAlpha.150",
+      :pagedSkills.map((sk,relSkIdx)=>{
+        const skIdx=skillStart+relSkIdx;
+        const isSkSel=selectedSkillIds.includes(sk.skill_id);
+        return jsxRuntimeExports.jsxs(Box,{
+        key:sk.skill_id,p:"3",borderRadius:"lg",
+        bg:isSkSel?"rgba(37,99,235,0.14)":"rgba(255,255,255,0.04)",
+        border:"1px solid",borderColor:isSkSel?"rgba(96,165,250,0.75)":(sk.trigger_mode==="pending_review"?"rgba(246,173,85,0.5)":"whiteAlpha.150"),
         children:[
           jsxRuntimeExports.jsxs(Flex,{justify:"space-between",align:"center",gap:"2",mb:"1",children:[
-            jsxRuntimeExports.jsxs(HStack,{gap:"1.5",minW:0,children:[
+            jsxRuntimeExports.jsxs(HStack,{gap:"2",minW:0,children:[
+              jsxRuntimeExports.jsx("input",{
+                type:"checkbox",
+                checked:isSkSel,
+                onChange:()=>{},
+                onClick:e=>{e.stopPropagation();toggleSelectSkill(sk.skill_id,skIdx,e.shiftKey);},
+                style:{width:"15px",height:"15px",accentColor:"#3b82f6",cursor:"pointer",flexShrink:0}
+              }),
               jsxRuntimeExports.jsx(Text,{fontSize:"xs",fontWeight:"700",truncate:true,children:sk.title}),
               jsxRuntimeExports.jsx(Box,{px:"1.5",py:"0.5",borderRadius:"full",bg:"whiteAlpha.100",fontSize:"2xs",color:sk.trigger_mode==="pending_review"?"orange.200":"blue.200",children:sk.trigger_mode||"always_on"}),
               jsxRuntimeExports.jsx(Text,{fontSize:"2xs",color:"whiteAlpha.500",children:`used ${sk.usage_count||0}×`})
             ]}),
             jsxRuntimeExports.jsxs(HStack,{gap:"1.5",children:[
-              sk.trigger_mode==="pending_review"&&jsxRuntimeExports.jsx("button",{
+              sk.trigger_mode==="pending_review"
+              ?jsxRuntimeExports.jsx("button",{
                 type:"button",onClick:()=>approveSkill(sk),
                 style:{padding:"3px 9px",borderRadius:"999px",fontSize:"11px",fontWeight:700,background:"rgba(237,137,54,0.22)",color:"#fbd38d",border:"1px solid rgba(237,137,54,0.55)",cursor:"pointer"},
                 children:"Approve"
-              }),
-              jsxRuntimeExports.jsx("button",{
+              })
+              :jsxRuntimeExports.jsx("button",{
                 type:"button",onClick:()=>toggleBrainSkill(sk),
                 style:{padding:"3px 10px",borderRadius:"999px",fontSize:"11px",fontWeight:700,background:sk.enabled?"rgba(34,197,94,0.24)":"rgba(255,255,255,0.07)",color:sk.enabled?"#86efac":"rgba(226,232,240,0.7)",border:sk.enabled?"1px solid rgba(34,197,94,0.55)":"1px solid rgba(255,255,255,0.18)",cursor:"pointer"},
                 children:sk.enabled?"ON":"OFF"
@@ -5618,7 +5896,8 @@ function BrainStudio(){
           ]}),
           jsxRuntimeExports.jsx(Text,{fontSize:"2xs",color:"whiteAlpha.700",whiteSpace:"pre-wrap",noOfLines:3,children:sk.content})
         ]
-      }))
+      });}),
+      renderPager(safeSkillPage,skillTotalPages,skills.length,skillStart,setSkillPage)
     ]}),
 
     // TAB 3: Add / Distill

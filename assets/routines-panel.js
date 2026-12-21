@@ -271,8 +271,98 @@
       }
     }
 
-    refreshBtn.addEventListener("click", loadList);
-    pane.append(top, statusBar, form, listBox);
+    // Quiet Hours & Away Webhook Notification settings card
+    const qCard = document.createElement("div");
+    qCard.className = "rt-card";
+    qCard.style.borderColor = "rgba(96,165,250,0.3)";
+    const qTitle = document.createElement("div");
+    qTitle.style.cssText = "font-size:12px;font-weight:700;color:#93c5fd;text-transform:uppercase;";
+    qTitle.textContent = "🌙 Quiet Hours (Do-Not-Disturb) & Away Alerts";
+
+    const qRow1 = document.createElement("div");
+    qRow1.style.cssText = "display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:12px;";
+    const qChk = document.createElement("input");
+    qChk.type = "checkbox";
+    const qChkLbl = document.createElement("label");
+    qChkLbl.style.cssText = "display:flex;align-items:center;gap:5px;cursor:pointer;";
+    qChkLbl.append(qChk, "Enable Quiet Hours");
+    const qStart = document.createElement("input");
+    qStart.className = "rt-in"; qStart.type = "time"; qStart.value = "23:00"; qStart.style.width = "105px";
+    const qEnd = document.createElement("input");
+    qEnd.className = "rt-in"; qEnd.type = "time"; qEnd.value = "07:00"; qEnd.style.width = "105px";
+    const qMode = document.createElement("select");
+    qMode.className = "rt-sel";
+    for (const [mv, ml] of [["mute_voice", "Mute Voice (Text/Webhook Only)"], ["skip", "Skip Completely"]]) {
+      const o = document.createElement("option");
+      o.value = mv; o.textContent = ml;
+      qMode.appendChild(o);
+    }
+    qRow1.append(qChkLbl, qStart, document.createTextNode("to"), qEnd, qMode);
+
+    const qRow2 = document.createElement("div");
+    qRow2.style.cssText = "display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;";
+    const wChk = document.createElement("input");
+    wChk.type = "checkbox";
+    const wChkLbl = document.createElement("label");
+    wChkLbl.style.cssText = "display:flex;align-items:center;gap:5px;cursor:pointer;";
+    wChkLbl.append(wChk, "Away Webhook (Discord/Slack/ntfy)");
+    const wUrl = document.createElement("input");
+    wUrl.className = "rt-in"; wUrl.style.flex = "1"; wUrl.style.minWidth = "180px";
+    wUrl.placeholder = "https://discord.com/api/webhooks/... or https://ntfy.sh/...";
+    const qSaveBtn = document.createElement("button");
+    qSaveBtn.className = "rt-btn primary";
+    qSaveBtn.textContent = "Save";
+    const qTestBtn = document.createElement("button");
+    qTestBtn.className = "rt-btn";
+    qTestBtn.textContent = "Test";
+    qRow2.append(wChkLbl, wUrl, qSaveBtn, qTestBtn);
+    qCard.append(qTitle, qRow1, qRow2);
+
+    async function loadProactiveSettings() {
+      try {
+        const res = await apiReq("/api/routines/settings");
+        const s = (res && res.settings) || {};
+        qChk.checked = !!s.quiet_hours_enabled;
+        qStart.value = s.quiet_start || "23:00";
+        qEnd.value = s.quiet_end || "07:00";
+        qMode.value = s.quiet_mode || "mute_voice";
+        wChk.checked = !!s.away_webhook_enabled;
+        wUrl.value = s.away_webhook_url || "";
+      } catch (_) {}
+    }
+
+    qSaveBtn.addEventListener("click", async () => {
+      try {
+        await apiReq("/api/routines/settings", "PUT", {
+          quiet_hours_enabled: qChk.checked,
+          quiet_start: qStart.value || "23:00",
+          quiet_end: qEnd.value || "07:00",
+          quiet_mode: qMode.value,
+          away_webhook_enabled: wChk.checked,
+          away_webhook_url: wUrl.value.trim(),
+        });
+        statusBar.textContent = "Quiet Hours & Away Alert settings saved ✓";
+      } catch (err) {
+        statusBar.textContent = "Save failed: " + err.message;
+      }
+    });
+
+    qTestBtn.addEventListener("click", async () => {
+      qTestBtn.disabled = true;
+      statusBar.textContent = "Sending test away notification…";
+      try {
+        await apiReq("/api/routines/test-webhook", "POST", { away_webhook_url: wUrl.value.trim() });
+        statusBar.textContent = "Test away notification delivered ✓";
+      } catch (err) {
+        statusBar.textContent = "Webhook test failed: " + err.message;
+      } finally {
+        qTestBtn.disabled = false;
+      }
+    });
+
+    refreshBtn.addEventListener("click", () => { loadList(); loadProactiveSettings(); });
+    pane.append(top, statusBar, qCard, form, listBox);
+    loadProactiveSettings();
     loadList();
   }
 
